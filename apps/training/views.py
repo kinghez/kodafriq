@@ -2,6 +2,7 @@ import os
 import uuid
 import json
 import csv
+import logging
 from decimal import Decimal
 from django.urls import reverse
 from django.shortcuts import render, get_object_or_404, redirect
@@ -32,18 +33,14 @@ from .models import (
     CouponRedemption, ModuleQuizQuestion, ModuleQuizOption, ModuleQuizAttempt,
     TrainingPayment
 )
+from .services import (
+    convert_to_ghs,
+    verify_training_payment_with_gateway,
+    activate_paid_training_payment,
+    complete_free_or_100_coupon_enrolment,
+)
 
-
-def convert_to_ghs(amount, currency):
-    """Converts course tuition into Ghana Cedis (GHS) for Paystack Ghana Mobile Money/Card rail."""
-    rate_map = {
-        'GHS': Decimal('1.00'),
-        'USD': Decimal('15.50'),
-        'EUR': Decimal('16.80'),
-        'GBP': Decimal('19.60'),
-    }
-    rate = rate_map.get(str(currency or 'USD').upper(), Decimal('15.50'))
-    return (Decimal(str(amount or '0.00')) * rate).quantize(Decimal('0.01'))
+logger = logging.getLogger(__name__)
 
 
 class TrainingProgramListView(ListView):
@@ -75,7 +72,7 @@ class TrainingProgramListView(ListView):
             if profile:
                 user_enrolments = TrainingEnrolment.objects.filter(
                     candidate=profile
-                ).select_related('program').prefetch_related('module_progresses')
+                ).exclude(status=TrainingEnrolment.EnrolmentStatus.DROPPED).select_related('program').prefetch_related('module_progresses')
                 enrolments_map = {e.program_id: e for e in user_enrolments}
 
                 for p in programs:
@@ -122,7 +119,7 @@ class TrainingProgramDetailView(DetailView):
             if profile:
                 enrolment = TrainingEnrolment.objects.filter(
                     candidate=profile, program=program
-                ).prefetch_related('module_progresses').first()
+                ).exclude(status=TrainingEnrolment.EnrolmentStatus.DROPPED).prefetch_related('module_progresses').first()
 
         modules = list(program.modules.all().order_by('order'))
         if enrolment:
@@ -131,6 +128,7 @@ class TrainingProgramDetailView(DetailView):
                 m.is_completed = progress_map.get(m.id, False)
 
         gateway_cfg = PaymentGatewayConfig.get_active()
+        ordered_gateways = gateway_cfg.get_ordered_active_gateways()
         amount_ghs = convert_to_ghs(program.price, program.currency) if program.is_paid else Decimal('0.00')
 
         context.update({
@@ -138,12 +136,10 @@ class TrainingProgramDetailView(DetailView):
             'modules': modules,
             'skills': program.skills_covered.all(),
             'gateway_cfg': gateway_cfg,
-            'paystack_enabled': gateway_cfg.paystack_enabled,
-            'flutterwave_enabled': gateway_cfg.flutterwave_enabled,
-            'flutterwave_public_key': gateway_cfg.get_flutterwave_public_key(),
-            'paystack_public_key': gateway_cfg.get_paystack_public_key(),
+            'payment_available': bool(ordered_gateways),
+            'primary_gateway': ordered_gateways[0] if ordered_gateways else '',
             'amount_ghs': amount_ghs,
-            'amount_kobo': int(amount_ghs * Decimal('100.00')),
+            'amount_kobo': int((amount_ghs * Decimal('100.00')).quantize(Decimal('1'))),
         })
         return context
 
@@ -184,10 +180,81 @@ class ValidateCouponView(LoginRequiredMixin, View):
         })
 
 
+class TrainingCheckoutPageView(LoginRequiredMixin, View):
+    """
+    Unified course checkout page showing order summary, optional coupon discount,
+    and a single Pay CTA without exposing gateway selection options to candidates.
+    """
+    template_name = 'training/program_checkout.html'
+
+    def get(self, request, pk):
+        program = get_object_or_404(TrainingProgram, pk=pk, is_active=True)
+        user = request.user
+
+        if user.role != User.Role.CANDIDATE:
+            messages.warning(request, "Only registered healthcare candidates can enroll in accredited programs.")
+            return redirect('training:detail', pk=program.pk)
+
+        profile, _ = CandidateProfile.objects.get_or_create(user=user)
+        existing = TrainingEnrolment.objects.filter(
+            candidate=profile, program=program
+        ).exclude(status=TrainingEnrolment.EnrolmentStatus.DROPPED).first()
+        if existing:
+            messages.info(request, f"You are already enrolled in {program.title}.")
+            return redirect('training:learn', enrolment_id=existing.id)
+
+        if not program.is_paid:
+            return redirect('training:detail', pk=program.pk)
+
+        coupon_code = request.GET.get('coupon', '').strip().upper()
+        gross_price = program.price
+        discount_amount = Decimal('0.00')
+        final_price = gross_price
+        coupon_obj = None
+        coupon_valid = False
+        coupon_message = ''
+
+        if coupon_code:
+            coupon = TrainingCoupon.objects.filter(code=coupon_code).first()
+            if not coupon:
+                coupon_message = f"Promotional code '{coupon_code}' is not valid or unrecognized."
+            else:
+                is_valid, msg, disc, fin = coupon.validate_for_candidate(program, profile)
+                if is_valid:
+                    coupon_obj = coupon
+                    coupon_valid = True
+                    discount_amount = disc
+                    final_price = fin
+                    coupon_message = f"Promotional code '{coupon.code}' applied successfully!"
+                else:
+                    coupon_message = msg
+
+        gateway_cfg = PaymentGatewayConfig.get_active()
+        ordered_gateways = gateway_cfg.get_ordered_active_gateways()
+        final_price_ghs = convert_to_ghs(final_price, program.currency)
+
+        context = {
+            'program': program,
+            'gross_price': gross_price,
+            'discount_amount': discount_amount,
+            'final_price': final_price,
+            'final_price_ghs': final_price_ghs,
+            'is_100_percent_free': final_price <= Decimal('0.00'),
+            'coupon_code': coupon_obj.code if coupon_obj else coupon_code,
+            'coupon_valid': coupon_valid,
+            'coupon_message': coupon_message,
+            'payment_available': bool(ordered_gateways),
+            'primary_gateway': ordered_gateways[0] if ordered_gateways else '',
+            'modules_count': program.modules.count(),
+        }
+        return render(request, self.template_name, context)
+
+
 class TrainingCheckoutInitiateView(LoginRequiredMixin, View):
     """
-    Prepares a paid course enrollment transaction and returns gateway configurations
-    for Paystack or Flutterwave.
+    Prepares a paid course enrollment transaction using the system's active payment
+    gateways automatically (trying the default gateway first and automatically failing
+    over to the secondary active gateway if initialization fails).
     """
     def post(self, request, pk):
         program = get_object_or_404(TrainingProgram, pk=pk, is_active=True)
@@ -197,10 +264,12 @@ class TrainingCheckoutInitiateView(LoginRequiredMixin, View):
             return JsonResponse({'status': 'error', 'message': 'Only registered candidates can enroll.'}, status=403)
 
         profile, _ = CandidateProfile.objects.get_or_create(user=user)
-        if TrainingEnrolment.objects.filter(candidate=profile, program=program).exists():
+        existing = TrainingEnrolment.objects.filter(
+            candidate=profile, program=program
+        ).exclude(status=TrainingEnrolment.EnrolmentStatus.DROPPED).first()
+        if existing:
             return JsonResponse({'status': 'error', 'message': 'You are already enrolled in this program.'}, status=400)
 
-        # Parse request payload
         try:
             if request.content_type == 'application/json':
                 payload = json.loads(request.body.decode('utf-8'))
@@ -210,10 +279,6 @@ class TrainingCheckoutInitiateView(LoginRequiredMixin, View):
             payload = {}
 
         coupon_code = payload.get('coupon_code', '').strip().upper()
-        gateway = payload.get('gateway', 'FLUTTERWAVE').upper()
-        if gateway not in ['FLUTTERWAVE', 'PAYSTACK']:
-            gateway = 'FLUTTERWAVE'
-
         gross_price = program.price if program.is_paid else Decimal('0.00')
         discount_amount = Decimal('0.00')
         final_price = gross_price
@@ -232,124 +297,244 @@ class TrainingCheckoutInitiateView(LoginRequiredMixin, View):
 
         # 100% Free / Fully Discounted enrollment
         if final_price <= Decimal('0.00'):
-            with transaction.atomic():
-                enrolment = TrainingEnrolment.objects.create(
-                    candidate=profile,
+            try:
+                enrolment, already = complete_free_or_100_coupon_enrolment(
                     program=program,
-                    status=TrainingEnrolment.EnrolmentStatus.IN_PROGRESS,
-                    amount_paid=Decimal('0.00'),
-                    coupon_used=coupon_obj
+                    profile=profile,
+                    coupon_obj=coupon_obj,
+                    ip_address=request.META.get('REMOTE_ADDR'),
                 )
-                if coupon_obj:
-                    TrainingCoupon.objects.filter(id=coupon_obj.id).update(times_redeemed=F('times_redeemed') + 1)
-                    coupon_obj.refresh_from_db()
-                    CouponRedemption.objects.create(
-                        coupon=coupon_obj,
-                        candidate=profile,
-                        program=program,
-                        enrolment=enrolment,
-                        original_price=gross_price,
-                        discount_amount=discount_amount,
-                        final_price_paid=Decimal('0.00')
-                    )
+            except ValueError as exc:
+                return JsonResponse({'status': 'error', 'message': str(exc)}, status=400)
 
-                for mod in program.modules.all():
-                    ModuleProgress.objects.get_or_create(enrolment=enrolment, module=mod)
-
-                payment_ref = f"KODA-FREE-{uuid.uuid4().hex[:8].upper()}"
-                TrainingPayment.objects.create(
-                    payment_ref=payment_ref,
-                    program=program,
-                    candidate=profile,
-                    enrolment=enrolment,
-                    creator=program.creator,
-                    coupon=coupon_obj,
-                    gross_amount=gross_price,
-                    discount_amount=discount_amount,
-                    net_amount_paid=Decimal('0.00'),
-                    currency=program.currency,
-                    creator_share_percent=program.creator_share_percentage,
-                    creator_earnings=Decimal('0.00'),
-                    platform_fee=Decimal('0.00'),
-                    creator_payout_status=TrainingPayment.CreatorPayoutStatus.NOT_APPLICABLE,
-                    gateway=TrainingPayment.Gateway.COUPON_FREE if coupon_obj else TrainingPayment.Gateway.MANUAL,
-                    status=TrainingPayment.PaymentStatus.SUCCESSFUL,
-                    settled_at=timezone.now(),
-                    ip_address=request.META.get('REMOTE_ADDR')
-                )
-
-            messages.success(request, f"🎉 100% discount applied! You are enrolled in {program.title}.")
+            if not already:
+                messages.success(request, f"🎉 100% discount applied! You are enrolled in {program.title}.")
             return JsonResponse({
                 'status': 'success',
                 'is_free': True,
                 'redirect_url': reverse('training:learn', kwargs={'enrolment_id': enrolment.id})
             })
 
-        # Initiate Paid Gateway Transaction
-        gateway_cfg = PaymentGatewayConfig.get_active()
-        if not gateway_cfg.paystack_enabled and not gateway_cfg.flutterwave_enabled:
-            return JsonResponse({
-                'status': 'error',
-                'message': 'No payment gateway is currently enabled on Kodafriq. Please contact support.'
-            }, status=400)
-
-        if gateway == 'PAYSTACK' and not gateway_cfg.paystack_enabled:
-            return JsonResponse({
-                'status': 'error',
-                'message': 'Paystack payment rail is currently disabled.'
-            }, status=400)
-
-        if gateway == 'FLUTTERWAVE' and not gateway_cfg.flutterwave_enabled:
-            return JsonResponse({
-                'status': 'error',
-                'message': 'Flutterwave payment rail is currently disabled.'
-            }, status=400)
-
-        payment_ref = f"KODA-TRN-{timezone.now().year}-{uuid.uuid4().hex[:8].upper()}"
-        amount_ghs = convert_to_ghs(final_price, program.currency)
-        amount_kobo = int(amount_ghs * Decimal('100.00'))
-
-        payment = TrainingPayment.objects.create(
-            payment_ref=payment_ref,
-            program=program,
-            candidate=profile,
-            creator=program.creator,
-            coupon=coupon_obj,
-            gross_amount=gross_price,
-            discount_amount=discount_amount,
-            net_amount_paid=final_price,
-            currency=program.currency,
-            creator_share_percent=program.creator_share_percentage,
-            gateway=gateway,
-            status=TrainingPayment.PaymentStatus.PENDING,
-            raw_response={'charged_ghs_equivalent': str(amount_ghs)} if gateway == 'PAYSTACK' else {},
-            ip_address=request.META.get('REMOTE_ADDR')
-        )
-
         customer_name = profile.full_name or user.get_full_name() or user.username
-        customer_email = user.email
+        customer_email = (user.email or '').strip()
+        if not customer_email:
+            return JsonResponse({
+                'status': 'error',
+                'message': 'A valid email address on your account is required to complete payment.'
+            }, status=400)
+
+        gateway_cfg = PaymentGatewayConfig.get_active()
+        ordered_gateways = gateway_cfg.get_ordered_active_gateways()
+        if not ordered_gateways:
+            return JsonResponse({
+                'status': 'error',
+                'message': 'Online payments are currently unavailable. Please contact Kodafriq support.'
+            }, status=400)
+
+        callback_url = request.build_absolute_uri(reverse('training:checkout_callback', kwargs={'pk': program.id}))
+        amount_ghs = convert_to_ghs(final_price, program.currency)
+        amount_kobo = int((amount_ghs * Decimal('100.00')).quantize(Decimal('1')))
+
+        attempted_gateways = []
+        failover_errors = {}
+
+        for gateway in ordered_gateways:
+            attempted_gateways.append(gateway)
+            attempt_ref = f"KODA-TRN-{timezone.now().year}-{uuid.uuid4().hex[:8].upper()}"
+
+            if gateway == 'PAYSTACK':
+                from apps.billing.services.paystack_ghana import PaystackGhanaService
+                pstk = PaystackGhanaService()
+                ok, gw_data = pstk.initialize_transaction(
+                    email=customer_email,
+                    amount_kobo=amount_kobo,
+                    reference=attempt_ref,
+                    callback_url=callback_url,
+                    currency='GHS',
+                    channels=['mobile_money', 'card', 'bank'],
+                    metadata={
+                        'payment_ref': attempt_ref,
+                        'program_id': program.id,
+                        'program_title': program.title,
+                        'candidate_id': profile.id,
+                        'coupon_code': coupon_obj.code if coupon_obj else '',
+                    },
+                )
+                if ok:
+                    payment = TrainingPayment.objects.create(
+                        payment_ref=attempt_ref,
+                        program=program,
+                        candidate=profile,
+                        creator=program.creator,
+                        coupon=coupon_obj,
+                        gross_amount=gross_price,
+                        discount_amount=discount_amount,
+                        net_amount_paid=final_price,
+                        currency=program.currency,
+                        creator_share_percent=program.creator_share_percentage,
+                        gateway=TrainingPayment.Gateway.PAYSTACK,
+                        status=TrainingPayment.PaymentStatus.PENDING,
+                        raw_response={
+                            'expected_amount_kobo': amount_kobo,
+                            'expected_amount_ghs': str(amount_ghs),
+                            'expected_currency': 'GHS',
+                            'paystack_access_code': gw_data.get('access_code', ''),
+                            'authorization_url': gw_data['authorization_url'],
+                            'attempted_gateways': attempted_gateways,
+                            'failover_errors': failover_errors,
+                        },
+                        ip_address=request.META.get('REMOTE_ADDR'),
+                    )
+                    return JsonResponse({
+                        'status': 'success',
+                        'is_free': False,
+                        'payment_ref': payment.payment_ref,
+                        'checkout_url': gw_data['authorization_url'],
+                        'amount': float(final_price),
+                        'amount_ghs': float(amount_ghs),
+                        'amount_kobo': amount_kobo,
+                        'currency': program.currency,
+                        'gateway': 'PAYSTACK',
+                        'failover_used': len(attempted_gateways) > 1,
+                    })
+                failover_errors['PAYSTACK'] = str(gw_data)
+                logger.warning("Paystack checkout init failed for program %s (%s): %s", program.id, attempt_ref, gw_data)
+
+            elif gateway == 'FLUTTERWAVE':
+                from apps.billing.services.flutterwave import FlutterwaveService
+                flw = FlutterwaveService()
+                ok, gw_data = flw.initialize_course_payment(
+                    tx_ref=attempt_ref,
+                    amount=final_price,
+                    currency=program.currency,
+                    redirect_url=callback_url,
+                    customer_email=customer_email,
+                    customer_name=customer_name,
+                    title='Kodafriq Academy Tuition',
+                    description=f'Enrollment: {program.title}',
+                    meta={
+                        'payment_ref': attempt_ref,
+                        'program_id': program.id,
+                        'candidate_id': profile.id,
+                        'coupon_code': coupon_obj.code if coupon_obj else '',
+                    },
+                )
+                if ok:
+                    payment = TrainingPayment.objects.create(
+                        payment_ref=attempt_ref,
+                        program=program,
+                        candidate=profile,
+                        creator=program.creator,
+                        coupon=coupon_obj,
+                        gross_amount=gross_price,
+                        discount_amount=discount_amount,
+                        net_amount_paid=final_price,
+                        currency=program.currency,
+                        creator_share_percent=program.creator_share_percentage,
+                        gateway=TrainingPayment.Gateway.FLUTTERWAVE,
+                        status=TrainingPayment.PaymentStatus.PENDING,
+                        raw_response={
+                            'expected_amount': str(final_price),
+                            'expected_currency': program.currency,
+                            'checkout_url': gw_data['link'],
+                            'attempted_gateways': attempted_gateways,
+                            'failover_errors': failover_errors,
+                        },
+                        ip_address=request.META.get('REMOTE_ADDR'),
+                    )
+                    return JsonResponse({
+                        'status': 'success',
+                        'is_free': False,
+                        'payment_ref': payment.payment_ref,
+                        'checkout_url': gw_data['link'],
+                        'amount': float(final_price),
+                        'amount_ghs': float(amount_ghs),
+                        'amount_kobo': amount_kobo,
+                        'currency': program.currency,
+                        'gateway': 'FLUTTERWAVE',
+                        'failover_used': len(attempted_gateways) > 1,
+                    })
+                failover_errors['FLUTTERWAVE'] = str(gw_data)
+                logger.warning("Flutterwave checkout init failed for program %s (%s): %s", program.id, attempt_ref, gw_data)
 
         return JsonResponse({
-            'status': 'success',
-            'is_free': False,
-            'payment_ref': payment_ref,
-            'amount': float(final_price),
-            'amount_ghs': float(amount_ghs),
-            'amount_kobo': amount_kobo,
-            'currency': program.currency,
-            'paystack_currency': 'GHS',
-            'gateway': gateway,
-            'customer_name': customer_name,
-            'customer_email': customer_email,
-            'program_title': program.title,
-            'flutterwave_public_key': gateway_cfg.get_flutterwave_public_key(),
-            'paystack_public_key': gateway_cfg.get_paystack_public_key(),
-        })
+            'status': 'error',
+            'message': 'Unable to initialize payment gateway right now. Please try again in a moment or contact support.'
+        }, status=502)
+
+
+class TrainingCheckoutCallbackView(LoginRequiredMixin, View):
+    """
+    Handles redirect callback from hosted Paystack or Flutterwave checkout.
+    Strictly verifies transaction status, reference, currency, and amount server-side
+    before activating course access.
+    """
+    def get(self, request, pk):
+        program = get_object_or_404(TrainingProgram, pk=pk, is_active=True)
+        profile = getattr(request.user, 'candidate_profile', None)
+        if not profile:
+            messages.error(request, "Candidate profile not found.")
+            return redirect('training:detail', pk=program.pk)
+
+        ref = (
+            request.GET.get('reference')
+            or request.GET.get('trxref')
+            or request.GET.get('tx_ref')
+            or ''
+        ).strip()
+        tx_id = (request.GET.get('transaction_id') or '').strip()
+        cb_status = (request.GET.get('status') or '').strip().lower()
+
+        if not ref:
+            messages.error(request, "Missing payment reference in gateway callback. Course access was not granted.")
+            return redirect('training:checkout', pk=program.pk)
+
+        payment = TrainingPayment.objects.filter(
+            payment_ref=ref,
+            candidate=profile,
+            program=program,
+        ).first()
+        if not payment:
+            messages.error(request, "Payment transaction reference not found for your account.")
+            return redirect('training:checkout', pk=program.pk)
+
+        if payment.status == TrainingPayment.PaymentStatus.SUCCESSFUL:
+            enr = payment.enrolment or TrainingEnrolment.objects.filter(candidate=profile, program=program).first()
+            if enr:
+                return redirect('training:learn', enrolment_id=enr.id)
+            return redirect('training:detail', pk=program.pk)
+
+        if cb_status in ('cancelled', 'canceled', 'failed'):
+            payment.status = TrainingPayment.PaymentStatus.FAILED
+            raw = dict(payment.raw_response) if isinstance(payment.raw_response, dict) else {}
+            raw['callback_status'] = cb_status
+            payment.raw_response = raw
+            payment.save(update_fields=['status', 'raw_response'])
+            messages.error(request, "Payment was cancelled or did not succeed. You have not been enrolled.")
+            return redirect('training:checkout', pk=program.pk)
+
+        verified, err_msg, gateway_data = verify_training_payment_with_gateway(payment, tx_id or ref)
+        if not verified:
+            payment.status = TrainingPayment.PaymentStatus.FAILED
+            raw = dict(payment.raw_response) if isinstance(payment.raw_response, dict) else {}
+            raw['verification_error'] = err_msg
+            if gateway_data:
+                raw['verification_response'] = gateway_data
+            payment.raw_response = raw
+            payment.save(update_fields=['status', 'raw_response'])
+            messages.error(request, f"Payment verification failed: {err_msg}")
+            return redirect('training:checkout', pk=program.pk)
+
+        gateway_ref = str((gateway_data or {}).get('id') or tx_id or payment.payment_ref)
+        _, enrolment, _ = activate_paid_training_payment(payment.id, gateway_ref=gateway_ref, gateway_data=gateway_data)
+        messages.success(request, f"🎉 Payment confirmed! Welcome to '{program.title}'. Begin your clinical training.")
+        return redirect('training:learn', enrolment_id=enrolment.id)
 
 
 class TrainingCheckoutVerifyView(LoginRequiredMixin, View):
     """
-    Verifies transaction from Paystack or Flutterwave and activates course enrollment.
+    AJAX endpoint that strictly verifies a transaction with the payment gateway
+    assigned to the TrainingPayment before activating course enrollment.
     """
     def post(self, request, pk):
         program = get_object_or_404(TrainingProgram, pk=pk, is_active=True)
@@ -367,8 +552,12 @@ class TrainingCheckoutVerifyView(LoginRequiredMixin, View):
             return JsonResponse({'status': 'error', 'message': 'Invalid payload.'}, status=400)
 
         payment_ref = payload.get('payment_ref', '').strip()
-        gateway = payload.get('gateway', 'FLUTTERWAVE').upper()
-        transaction_id = payload.get('transaction_id') or payload.get('reference') or payload.get('flw_ref') or payment_ref
+        transaction_id = str(
+            payload.get('transaction_id')
+            or payload.get('reference')
+            or payload.get('flw_ref')
+            or payment_ref
+        ).strip()
 
         payment = TrainingPayment.objects.filter(
             payment_ref=payment_ref,
@@ -387,77 +576,22 @@ class TrainingCheckoutVerifyView(LoginRequiredMixin, View):
                 'redirect_url': reverse('training:learn', kwargs={'enrolment_id': enr_id})
             })
 
-        verified = False
-        gateway_data = {}
-
-        if gateway == 'PAYSTACK':
-            from apps.billing.services.paystack_ghana import PaystackGhanaService
-            pstk = PaystackGhanaService()
-            verified, gateway_data = pstk.verify_transaction(transaction_id)
-        else:
-            from apps.billing.services.flutterwave import FlutterwaveService
-            flw = FlutterwaveService()
-            verified, gateway_data = flw.verify_transaction(transaction_id)
-
+        verified, err, gateway_data = verify_training_payment_with_gateway(payment, transaction_id)
         if not verified:
-            err = gateway_data if isinstance(gateway_data, str) else "Payment gateway could not verify transaction."
             payment.status = TrainingPayment.PaymentStatus.FAILED
-            payment.raw_response = {"error": err}
-            payment.save()
+            raw = dict(payment.raw_response) if isinstance(payment.raw_response, dict) else {}
+            raw['verification_error'] = err
+            if gateway_data:
+                raw['verification_response'] = gateway_data
+            payment.raw_response = raw
+            payment.save(update_fields=['status', 'raw_response'])
             return JsonResponse({'status': 'error', 'message': err}, status=400)
 
-        # Mark Payment Successful & Activate Course Enrollment
-        with transaction.atomic():
-            enrolment, _ = TrainingEnrolment.objects.get_or_create(
-                candidate=profile,
-                program=program,
-                defaults={
-                    'status': TrainingEnrolment.EnrolmentStatus.IN_PROGRESS,
-                    'amount_paid': payment.net_amount_paid,
-                    'coupon_used': payment.coupon,
-                    'payment_reference': payment_ref
-                }
-            )
-
-            # Mark Payment Successful with Creator & Platform calculations
-            payment.enrolment = enrolment
-            payment.mark_successful(gateway_ref=transaction_id, raw_data=gateway_data)
-
-            # Record coupon redemption if coupon was used
-            if payment.coupon:
-                TrainingCoupon.objects.filter(id=payment.coupon.id).update(times_redeemed=F('times_redeemed') + 1)
-                CouponRedemption.objects.create(
-                    coupon=payment.coupon,
-                    candidate=profile,
-                    program=program,
-                    enrolment=enrolment,
-                    original_price=payment.gross_amount,
-                    discount_amount=payment.discount_amount,
-                    final_price_paid=payment.net_amount_paid
-                )
-
-            # Initialize module progress
-            for mod in program.modules.all():
-                ModuleProgress.objects.get_or_create(enrolment=enrolment, module=mod)
-
-        # Notify Student
-        send_notification(
-            recipient=user,
-            title="Course Tuition Confirmed!",
-            message=f"Your payment of {payment.currency} {payment.net_amount_paid:.2f} for '{program.title}' was confirmed. You now have full access to the classroom.",
-            notification_type=Notification.NotificationType.SYSTEM,
-            link=reverse('training:learn', kwargs={'enrolment_id': enrolment.id})
+        _, enrolment, _ = activate_paid_training_payment(
+            payment.id,
+            gateway_ref=transaction_id,
+            gateway_data=gateway_data,
         )
-
-        # Notify Course Creator (if assigned)
-        if program.creator:
-            send_notification(
-                recipient=program.creator,
-                title="New Paid Student Enrollment!",
-                message=f"{profile.full_name} enrolled in your course '{program.title}'. Creator earnings of ${payment.creator_earnings:.2f} credited to your ledger.",
-                notification_type=Notification.NotificationType.SYSTEM,
-                link='/admin/training/trainingpayment/'
-            )
 
         messages.success(request, f"🎉 Payment confirmed! Welcome to '{program.title}'. Begin your clinical training.")
         return JsonResponse({
@@ -478,8 +612,9 @@ class TrainingEnrollView(LoginRequiredMixin, View):
 
         profile, _ = CandidateProfile.objects.get_or_create(user=user)
 
-        # Check existing enrolment
-        existing = TrainingEnrolment.objects.filter(candidate=profile, program=program).first()
+        existing = TrainingEnrolment.objects.filter(
+            candidate=profile, program=program
+        ).exclude(status=TrainingEnrolment.EnrolmentStatus.DROPPED).first()
         if existing:
             messages.info(request, f"You are already enrolled in {program.title}.")
             return redirect('training:learn', enrolment_id=existing.id)
@@ -493,69 +628,30 @@ class TrainingEnrollView(LoginRequiredMixin, View):
                 coupon = TrainingCoupon.objects.filter(code=coupon_code).first()
                 if not coupon:
                     messages.error(request, f"Coupon code '{coupon_code}' is invalid or unrecognized.")
-                    return redirect('training:detail', pk=program.pk)
+                    return redirect('training:checkout', pk=program.pk)
 
                 is_valid, err_msg, discount, final_price = coupon.validate_for_candidate(program, profile)
                 if not is_valid:
                     messages.error(request, err_msg)
-                    return redirect('training:detail', pk=program.pk)
+                    return redirect('training:checkout', pk=program.pk)
 
                 coupon_obj = coupon
                 amount_to_pay = final_price
             else:
-                messages.error(request, f"This is a paid training program ({program.formatted_price}). Please choose a payment method below or enter a coupon code.")
-                return redirect('training:detail', pk=program.pk)
+                messages.info(request, f"This is a paid training program ({program.formatted_price}). Complete checkout below.")
+                return redirect('training:checkout', pk=program.pk)
 
-        # If amount to pay is 0.00 (either free course or 100% coupon discount)
         if amount_to_pay <= Decimal('0.00'):
-            with transaction.atomic():
-                enrolment = TrainingEnrolment.objects.create(
-                    candidate=profile,
+            try:
+                enrolment, _ = complete_free_or_100_coupon_enrolment(
                     program=program,
-                    status=TrainingEnrolment.EnrolmentStatus.IN_PROGRESS,
-                    amount_paid=Decimal('0.00'),
-                    coupon_used=coupon_obj
+                    profile=profile,
+                    coupon_obj=coupon_obj,
+                    ip_address=request.META.get('REMOTE_ADDR'),
                 )
-
-                if coupon_obj:
-                    # Increment atomic redemption counter
-                    TrainingCoupon.objects.filter(id=coupon_obj.id).update(times_redeemed=F('times_redeemed') + 1)
-                    coupon_obj.refresh_from_db()
-                    CouponRedemption.objects.create(
-                        coupon=coupon_obj,
-                        candidate=profile,
-                        program=program,
-                        enrolment=enrolment,
-                        original_price=program.price,
-                        discount_amount=program.price - amount_to_pay,
-                        final_price_paid=amount_to_pay
-                    )
-
-                # Initialize module progress records for all program modules
-                for mod in program.modules.all():
-                    ModuleProgress.objects.get_or_create(enrolment=enrolment, module=mod)
-
-                payment_ref = f"KODA-FREE-{uuid.uuid4().hex[:8].upper()}"
-                TrainingPayment.objects.create(
-                    payment_ref=payment_ref,
-                    program=program,
-                    candidate=profile,
-                    enrolment=enrolment,
-                    creator=program.creator,
-                    coupon=coupon_obj,
-                    gross_amount=program.price if program.is_paid else Decimal('0.00'),
-                    discount_amount=program.price if program.is_paid else Decimal('0.00'),
-                    net_amount_paid=Decimal('0.00'),
-                    currency=program.currency,
-                    creator_share_percent=program.creator_share_percentage,
-                    creator_earnings=Decimal('0.00'),
-                    platform_fee=Decimal('0.00'),
-                    creator_payout_status=TrainingPayment.CreatorPayoutStatus.NOT_APPLICABLE,
-                    gateway=TrainingPayment.Gateway.COUPON_FREE if coupon_obj else TrainingPayment.Gateway.MANUAL,
-                    status=TrainingPayment.PaymentStatus.SUCCESSFUL,
-                    settled_at=timezone.now(),
-                    ip_address=request.META.get('REMOTE_ADDR')
-                )
+            except ValueError as exc:
+                messages.error(request, str(exc))
+                return redirect('training:checkout', pk=program.pk)
 
             if coupon_obj:
                 messages.success(request, f"🎉 Promotional code '{coupon_obj.code}' applied! 100% discount granted. Welcome to {program.title}!")
@@ -563,8 +659,11 @@ class TrainingEnrollView(LoginRequiredMixin, View):
                 messages.success(request, f"Enrolled in {program.title}! Begin your clinical training.")
             return redirect('training:learn', enrolment_id=enrolment.id)
 
-        messages.warning(request, f"Tuition payment required ({program.currency} {amount_to_pay:.2f}). Please select Paystack or Flutterwave below.")
-        return redirect('training:detail', pk=program.pk)
+        messages.warning(request, f"Tuition payment required ({program.currency} {amount_to_pay:.2f}). Please complete checkout below.")
+        checkout_url = reverse('training:checkout', kwargs={'pk': program.pk})
+        if coupon_obj:
+            return redirect(f"{checkout_url}?coupon={coupon_obj.code}")
+        return redirect(checkout_url)
 
 
 class AdminMediaUploadView(View):
@@ -619,6 +718,29 @@ class AdminMediaUploadView(View):
         })
 
 
+def _get_authorized_enrolment(enrolment_id, profile, qs=None):
+    """
+    Fetches a non-dropped candidate TrainingEnrolment and verifies that any checkout-backed
+    paid enrollment has a settled SUCCESSFUL TrainingPayment record.
+    """
+    base_qs = qs if qs is not None else TrainingEnrolment.objects.select_related('program')
+    enrolment = get_object_or_404(
+        base_qs.exclude(status=TrainingEnrolment.EnrolmentStatus.DROPPED),
+        id=enrolment_id,
+        candidate=profile,
+    )
+    if enrolment.program.is_paid and enrolment.payment_reference:
+        from django.http import Http404
+        is_settled = TrainingPayment.objects.filter(
+            payment_ref=enrolment.payment_reference,
+            enrolment=enrolment,
+            status=TrainingPayment.PaymentStatus.SUCCESSFUL,
+        ).exists()
+        if not is_settled:
+            raise Http404("Tuition payment has not been verified for this enrollment.")
+    return enrolment
+
+
 class TrainingLearnView(LoginRequiredMixin, View):
     """
     CareerWize-style Learning Platform View:
@@ -635,16 +757,16 @@ class TrainingLearnView(LoginRequiredMixin, View):
         if not profile:
             return redirect('training:index')
 
-        enrolment = get_object_or_404(
-            TrainingEnrolment.objects.select_related('program').prefetch_related(
+        enrolment = _get_authorized_enrolment(
+            enrolment_id,
+            profile,
+            qs=TrainingEnrolment.objects.select_related('program').prefetch_related(
                 'program__modules__lessons',
                 'program__modules__quiz_questions__options',
                 'program__modules__materials',
                 'module_progresses',
                 'lesson_progresses'
             ),
-            id=enrolment_id,
-            candidate=profile
         )
 
         modules = list(enrolment.program.modules.all().order_by('order'))
@@ -885,7 +1007,7 @@ class InteractiveMatchingSubmitView(LoginRequiredMixin, View):
         if not profile:
             return JsonResponse({'success': False, 'error': 'Candidate profile not found.'}, status=403)
 
-        enrolment = get_object_or_404(TrainingEnrolment, id=enrolment_id, candidate=profile)
+        enrolment = _get_authorized_enrolment(enrolment_id, profile)
         lesson = get_object_or_404(ModuleLesson, id=lesson_id, module__program=enrolment.program)
 
         try:
@@ -1055,7 +1177,7 @@ class LessonCompleteView(LoginRequiredMixin, View):
         if not profile:
             return redirect('training:index')
 
-        enrolment = get_object_or_404(TrainingEnrolment, id=enrolment_id, candidate=profile)
+        enrolment = _get_authorized_enrolment(enrolment_id, profile)
         lesson = get_object_or_404(ModuleLesson, id=lesson_id, module__program=enrolment.program)
 
         lp, _ = LessonProgress.objects.get_or_create(enrolment=enrolment, lesson=lesson)
@@ -1109,7 +1231,7 @@ class ModuleQuizSubmitView(LoginRequiredMixin, View):
         if not profile:
             return redirect('training:index')
 
-        enrolment = get_object_or_404(TrainingEnrolment, id=enrolment_id, candidate=profile)
+        enrolment = _get_authorized_enrolment(enrolment_id, profile)
         module = get_object_or_404(ProgramModule, id=module_id, program=enrolment.program)
 
         lesson_id = request.POST.get('lesson_id')
@@ -1272,7 +1394,7 @@ class ModuleCompleteView(LoginRequiredMixin, View):
         if not profile:
             return redirect('training:index')
 
-        enrolment = get_object_or_404(TrainingEnrolment, id=enrolment_id, candidate=profile)
+        enrolment = _get_authorized_enrolment(enrolment_id, profile)
         module = get_object_or_404(ProgramModule, id=module_id, program=enrolment.program)
         mp, _ = ModuleProgress.objects.get_or_create(enrolment=enrolment, module=module)
 

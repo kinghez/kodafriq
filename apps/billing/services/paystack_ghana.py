@@ -15,16 +15,34 @@ class PaystackGhanaService:
     """
     BASE_URL = "https://api.paystack.co"
 
-    def __init__(self, secret_key=None):
+    def __init__(self, secret_key=None, mode=None):
+        self.mode = mode
         if secret_key:
-            self.secret_key = secret_key
+            self.secret_key = secret_key.strip()
         else:
             try:
                 from apps.billing.models import PaymentGatewayConfig
                 cfg = PaymentGatewayConfig.get_active()
                 self.secret_key = cfg.get_paystack_secret_key()
+                self.mode = self.mode or cfg.paystack_mode
             except Exception:
                 self.secret_key = getattr(settings, 'PAYSTACK_SECRET_KEY', 'sk_test_mock_kodafriq_key')
+
+    def has_real_secret_key(self):
+        sec = (self.secret_key or '').strip()
+        sec_l = sec.lower()
+        if not sec or any(tok in sec_l for tok in ('mock', 'demo', 'placeholder', 'changeme', 'example', 'xxxx')):
+            return False
+        return sec.startswith('sk_live_') or sec.startswith('sk_test_')
+
+    def _mode_matches_key(self):
+        if not self.has_real_secret_key():
+            return False
+        if self.mode == 'LIVE':
+            return self.secret_key.startswith('sk_live_')
+        if self.mode == 'TEST':
+            return self.secret_key.startswith('sk_test_')
+        return True
 
     def _headers(self):
         return {
@@ -110,28 +128,77 @@ class PaystackGhanaService:
             }
         }
 
-    def verify_transaction(self, reference):
+    def initialize_transaction(
+        self,
+        email,
+        amount_kobo,
+        reference,
+        callback_url,
+        currency='GHS',
+        channels=None,
+        metadata=None,
+    ):
+        """
+        Initializes a Paystack hosted/standard checkout transaction via POST /transaction/initialize.
+        Returns (True, data_dict_with_authorization_url) or (False, error_message).
+        """
+        if not self.has_real_secret_key():
+            return False, "Paystack secret key is not configured."
+        if not self._mode_matches_key():
+            return False, f"Paystack secret key does not match {self.mode} environment mode."
+        if not email:
+            return False, "Customer email is required for Paystack checkout."
+        if int(amount_kobo) <= 0:
+            return False, "Charge amount must be greater than zero."
+
+        payload = {
+            "email": email,
+            "amount": int(amount_kobo),
+            "currency": currency or "GHS",
+            "reference": reference,
+            "callback_url": callback_url,
+            "channels": channels or ["mobile_money", "card", "bank"],
+            "metadata": metadata or {},
+        }
+        try:
+            resp = requests.post(
+                f"{self.BASE_URL}/transaction/initialize",
+                json=payload,
+                headers=self._headers(),
+                timeout=15,
+            )
+            res = resp.json()
+            data = res.get('data') or {}
+            if resp.status_code in (200, 201) and res.get('status') and data.get('authorization_url'):
+                return True, data
+            return False, res.get('message', f"Paystack returned HTTP {resp.status_code}")
+        except Exception as e:
+            logger.error(f"Paystack transaction initialization failed: {e}")
+            return False, str(e)
+
+    def verify_transaction(self, reference, allow_mock=True):
         """
         Queries Paystack API (GET /transaction/verify/{reference}) to confirm charge status.
+        Calls Paystack whenever a real sk_live_ or sk_test_ secret key is configured.
+        When allow_mock=False (required for course checkout), missing/placeholder keys fail closed.
         """
-        is_live_or_real = (
-            self.secret_key and
-            self.secret_key.startswith('sk_live_') and
-            'demo' not in self.secret_key.lower() and
-            'mock' not in self.secret_key.lower()
-        )
-        if is_live_or_real:
+        if self.has_real_secret_key():
+            if not self._mode_matches_key():
+                return False, f"Paystack secret key does not match {self.mode} environment mode."
             try:
                 resp = requests.get(f"{self.BASE_URL}/transaction/verify/{reference}", headers=self._headers(), timeout=15)
                 res = resp.json()
-                if res.get('status') and res.get('data', {}).get('status') == 'success':
+                if resp.status_code == 200 and res.get('status') and res.get('data', {}).get('status') == 'success':
                     return True, res['data']
                 return False, res.get('message', 'Transaction unverified')
             except Exception as e:
                 logger.error(f"Paystack transaction verification failed: {e}")
                 return False, str(e)
 
-        # Sandbox / Mock simulation fallback
+        if not allow_mock:
+            return False, "Paystack is not configured with a valid secret key."
+
+        # Sandbox / Mock simulation fallback (legacy invoice tests only)
         return True, {
             "reference": reference,
             "status": "success",

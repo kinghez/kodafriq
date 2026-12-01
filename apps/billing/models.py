@@ -66,6 +66,18 @@ class PaymentGatewayConfig(models.Model):
         TEST = 'TEST', 'Test / Sandbox Mode'
         LIVE = 'LIVE', 'Live / Production Mode'
 
+    class GatewayChoice(models.TextChoices):
+        PAYSTACK = 'PAYSTACK', 'Paystack (Primary Default)'
+        FLUTTERWAVE = 'FLUTTERWAVE', 'Flutterwave'
+
+    default_gateway = models.CharField(
+        max_length=20,
+        choices=GatewayChoice.choices,
+        default=GatewayChoice.PAYSTACK,
+        verbose_name="Default Payment Gateway",
+        help_text="Primary payment gateway tried first when both Paystack and Flutterwave are active. Automatically switches to the secondary active gateway if the primary fails."
+    )
+
     # Paystack API Settings (Ghana Mobile Money & Bank Disbursements)
     paystack_enabled = models.BooleanField(
         default=True,
@@ -158,6 +170,65 @@ class PaymentGatewayConfig(models.Model):
                 is_active=True
             )
         return cfg
+
+    @staticmethod
+    def _is_placeholder_key(val):
+        cleaned = (val or '').strip().lower()
+        if not cleaned:
+            return True
+        return any(tok in cleaned for tok in ('mock', 'demo', 'placeholder', 'changeme', 'example', 'xxxx'))
+
+    def is_paystack_ready(self):
+        """
+        True only when Paystack is enabled AND has non-placeholder keys
+        matching the configured Paystack environment mode (TEST vs LIVE).
+        """
+        if not self.paystack_enabled:
+            return False
+        pub = (self.paystack_public_key or '').strip()
+        sec = (self.paystack_secret_key or '').strip()
+        if self._is_placeholder_key(pub) or self._is_placeholder_key(sec):
+            return False
+        if self.paystack_mode == self.Mode.LIVE:
+            return pub.startswith('pk_live_') and sec.startswith('sk_live_')
+        return pub.startswith('pk_test_') and sec.startswith('sk_test_')
+
+    def is_flutterwave_ready(self):
+        """
+        True only when Flutterwave is enabled AND has non-placeholder keys
+        matching the configured Flutterwave environment mode (TEST vs LIVE).
+        """
+        if not self.flutterwave_enabled:
+            return False
+        pub = (self.flutterwave_public_key or '').strip()
+        sec = (self.flutterwave_secret_key or '').strip()
+        if self._is_placeholder_key(pub) or self._is_placeholder_key(sec):
+            return False
+        pub_u = pub.upper()
+        sec_u = sec.upper()
+        if self.flutterwave_mode == self.Mode.LIVE:
+            is_pub_live = (pub_u.startswith('FLWPUBK-') or pub_u.startswith('FLWPUBK_LIVE')) and '_TEST' not in pub_u
+            is_sec_live = (sec_u.startswith('FLWSECK-') or sec_u.startswith('FLWSECK_LIVE')) and '_TEST' not in sec_u
+            return is_pub_live and is_sec_live
+        return pub_u.startswith('FLWPUBK_TEST') and sec_u.startswith('FLWSECK_TEST')
+
+    def get_ordered_active_gateways(self):
+        """
+        Returns ready payment gateways in automatic failover order, starting with
+        default_gateway (Paystack by default) and falling back to the secondary gateway.
+        """
+        candidates = (
+            ['FLUTTERWAVE', 'PAYSTACK']
+            if self.default_gateway == self.GatewayChoice.FLUTTERWAVE
+            else ['PAYSTACK', 'FLUTTERWAVE']
+        )
+        ordered = []
+        for gw in candidates:
+            if gw == 'PAYSTACK' and self.is_paystack_ready():
+                ordered.append('PAYSTACK')
+            elif gw == 'FLUTTERWAVE' and self.is_flutterwave_ready():
+                ordered.append('FLUTTERWAVE')
+        return ordered
 
     def get_paystack_secret_key(self):
         val = self.paystack_secret_key.strip() if self.paystack_secret_key else ''

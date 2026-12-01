@@ -86,8 +86,15 @@ class CouponRedemptionInline(admin.TabularInline):
     ordering = ('-redeemed_at',)
 
 
+class TrainingProgramAdminForm(forms.ModelForm):
+    class Meta:
+        model = TrainingProgram
+        fields = '__all__'
+
+
 @admin.register(TrainingProgram)
 class TrainingProgramAdmin(admin.ModelAdmin):
+    form = TrainingProgramAdminForm
     list_display = ('title', 'pricing_badge', 'creator_display', 'certificate_issuance_badge', 'instructor', 'duration_weeks', 'total_modules_count', 'materials_count', 'certificate_preview', 'is_active', 'created_at')
     list_filter = ('auto_issue_certificate', 'is_free', 'currency', 'creator', 'is_active', 'duration_weeks')
     search_fields = ('title', 'instructor', 'description', 'curriculum_overview')

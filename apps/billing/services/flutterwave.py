@@ -16,14 +16,16 @@ class FlutterwaveService:
     """
     BASE_URL = "https://api.flutterwave.com/v3"
 
-    def __init__(self, secret_key=None, secret_hash=None):
+    def __init__(self, secret_key=None, secret_hash=None, mode=None):
+        self.mode = mode
         if secret_key:
-            self.secret_key = secret_key
+            self.secret_key = secret_key.strip()
         else:
             try:
                 from apps.billing.models import PaymentGatewayConfig
                 cfg = PaymentGatewayConfig.get_active()
                 self.secret_key = cfg.get_flutterwave_secret_key()
+                self.mode = self.mode or cfg.flutterwave_mode
             except Exception:
                 self.secret_key = getattr(settings, 'FLUTTERWAVE_SECRET_KEY', 'FLWSECK_TEST_mock_kodafriq_key')
 
@@ -36,6 +38,23 @@ class FlutterwaveService:
                 self.secret_hash = cfg.get_flutterwave_secret_hash()
             except Exception:
                 self.secret_hash = getattr(settings, 'FLUTTERWAVE_SECRET_HASH', 'kodafriq_webhook_hash')
+
+    def has_real_secret_key(self):
+        sec = (self.secret_key or '').strip()
+        sec_u = sec.upper()
+        if not sec or any(tok in sec_u for tok in ('MOCK', 'DEMO', 'PLACEHOLDER', 'CHANGEME', 'EXAMPLE', 'XXXX')):
+            return False
+        return sec_u.startswith('FLWSECK-') or sec_u.startswith('FLWSECK_LIVE') or sec_u.startswith('FLWSECK_TEST')
+
+    def _mode_matches_key(self):
+        if not self.has_real_secret_key():
+            return False
+        sec_u = self.secret_key.upper()
+        if self.mode == 'LIVE':
+            return (sec_u.startswith('FLWSECK-') or sec_u.startswith('FLWSECK_LIVE')) and '_TEST' not in sec_u
+        if self.mode == 'TEST':
+            return sec_u.startswith('FLWSECK_TEST')
+        return True
 
     def _headers(self):
         return {
@@ -108,28 +127,101 @@ class FlutterwaveService:
         # Sandbox checkout link simulation
         return f"{redirect_url}?status=successful&tx_ref={payload['tx_ref']}&transaction_id=flw_sim_{invoice.id.hex[:10]}"
 
-    def verify_transaction(self, transaction_id):
+    def initialize_course_payment(
+        self,
+        tx_ref,
+        amount,
+        currency,
+        redirect_url,
+        customer_email,
+        customer_name,
+        title,
+        description,
+        meta=None,
+    ):
         """
-        Queries Flutterwave API (GET /v3/transactions/{id}/verify) to confirm charge status.
+        Initializes a Flutterwave Standard hosted payment link for course tuition via POST /v3/payments.
+        Returns (True, data_dict_with_link) or (False, error_message).
         """
-        is_live_or_real = (
-            self.secret_key and
-            (self.secret_key.startswith('FLWSECK_LIVE') or self.secret_key.startswith('FLWSECK-')) and
-            'demo' not in self.secret_key.lower() and
-            'mock' not in self.secret_key.lower()
-        )
-        if is_live_or_real:
+        if not self.has_real_secret_key():
+            return False, "Flutterwave secret key is not configured."
+        if not self._mode_matches_key():
+            return False, f"Flutterwave secret key does not match {self.mode} environment mode."
+        if not customer_email:
+            return False, "Customer email is required for Flutterwave checkout."
+        if float(amount) <= 0:
+            return False, "Charge amount must be greater than zero."
+
+        payload = {
+            "tx_ref": tx_ref,
+            "amount": float(amount),
+            "currency": currency or "USD",
+            "redirect_url": redirect_url,
+            "payment_options": "card,mobilemoneyghana,ussd,banktransfer",
+            "customer": {
+                "email": customer_email,
+                "name": customer_name,
+            },
+            "customizations": {
+                "title": title,
+                "description": description,
+                "logo": "https://kodafriq.com/static/images/logo.png",
+            },
+            "meta": meta or {},
+        }
+        try:
+            resp = requests.post(
+                f"{self.BASE_URL}/payments",
+                json=payload,
+                headers=self._headers(),
+                timeout=15,
+            )
+            res = resp.json()
+            data = res.get('data') or {}
+            if resp.status_code in (200, 201) and res.get('status') == 'success' and data.get('link'):
+                return True, data
+            return False, res.get('message', f"Flutterwave returned HTTP {resp.status_code}")
+        except Exception as e:
+            logger.error(f"Flutterwave course payment initialization failed: {e}")
+            return False, str(e)
+
+    def verify_transaction(self, transaction_id, tx_ref=None, allow_mock=True):
+        """
+        Queries Flutterwave API (/v3/transactions/{id}/verify or verify_by_reference)
+        to confirm charge status. When allow_mock=False, missing/placeholder keys fail closed.
+        """
+        if self.has_real_secret_key():
+            if not self._mode_matches_key():
+                return False, f"Flutterwave secret key does not match {self.mode} environment mode."
             try:
-                resp = requests.get(f"{self.BASE_URL}/transactions/{transaction_id}/verify", headers=self._headers(), timeout=15)
+                tid_str = str(transaction_id or '').strip()
+                if tid_str.isdigit():
+                    resp = requests.get(
+                        f"{self.BASE_URL}/transactions/{tid_str}/verify",
+                        headers=self._headers(),
+                        timeout=15,
+                    )
+                else:
+                    ref_val = tx_ref or tid_str
+                    resp = requests.get(
+                        f"{self.BASE_URL}/transactions/verify_by_reference",
+                        params={"tx_ref": ref_val},
+                        headers=self._headers(),
+                        timeout=15,
+                    )
                 res = resp.json()
-                if res.get('status') == 'success' and res.get('data', {}).get('status') == 'successful':
-                    return True, res['data']
+                data = res.get('data') or {}
+                if resp.status_code == 200 and res.get('status') == 'success' and str(data.get('status', '')).lower() == 'successful':
+                    return True, data
                 return False, res.get('message', 'Transaction unverified')
             except Exception as e:
                 logger.error(f"Flutterwave transaction verification failed: {e}")
                 return False, str(e)
 
-        # Sandbox / Mock simulation fallback
+        if not allow_mock:
+            return False, "Flutterwave is not configured with a valid secret key."
+
+        # Sandbox / Mock simulation fallback (legacy invoice tests only)
         return True, {
             "id": transaction_id,
             "status": "successful",

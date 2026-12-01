@@ -37,6 +37,38 @@ def paystack_webhook(request):
     data = payload.get('data', {})
     reference = data.get('reference') or data.get('transfer_code') or f"pstk_{timezone.now().timestamp()}"
 
+    # Reconcile Paystack course tuition charge webhooks (charge.success)
+    if event == 'charge.success':
+        from apps.training.models import TrainingPayment
+        from apps.training.services import expected_paystack_kobo, activate_paid_training_payment
+
+        training_payment = TrainingPayment.objects.filter(
+            payment_ref=reference,
+            gateway=TrainingPayment.Gateway.PAYSTACK,
+        ).first()
+        if training_payment:
+            charge_status = str(data.get('status', '')).lower()
+            gw_currency = str(data.get('currency', '')).upper()
+            try:
+                gw_amount_kobo = int(data.get('amount') or 0)
+            except (TypeError, ValueError):
+                gw_amount_kobo = 0
+
+            min_kobo = expected_paystack_kobo(training_payment)
+            if charge_status == 'success' and gw_currency == 'GHS' and gw_amount_kobo >= min_kobo and gw_amount_kobo > 0:
+                activate_paid_training_payment(
+                    training_payment.id,
+                    gateway_ref=reference,
+                    gateway_data=data,
+                )
+                logger.info("TrainingPayment %s confirmed via Paystack charge.success webhook.", reference)
+            else:
+                logger.warning(
+                    "Paystack webhook charge.success mismatch for %s: status=%s currency=%s amount=%s expected=%s",
+                    reference, charge_status, gw_currency, gw_amount_kobo, min_kobo
+                )
+            return HttpResponse(status=200)
+
     # Log incoming audit trail transaction
     amount_kobo = data.get('amount', 0)
     amount = Decimal(str(amount_kobo)) / Decimal('100.00')
@@ -100,6 +132,35 @@ def flutterwave_webhook(request):
     amount = Decimal(str(data.get('amount', 0)))
     currency = data.get('currency', 'USD')
     charge_status = data.get('status', '').lower()
+
+    # Reconcile Flutterwave course tuition charge webhooks
+    if tx_ref:
+        from apps.training.models import TrainingPayment
+        from apps.training.services import activate_paid_training_payment
+
+        training_payment = TrainingPayment.objects.filter(
+            payment_ref=tx_ref,
+            gateway=TrainingPayment.Gateway.FLUTTERWAVE,
+        ).first()
+        if training_payment:
+            if (
+                charge_status == 'successful'
+                and str(currency).upper() == str(training_payment.currency).upper()
+                and amount >= training_payment.net_amount_paid
+                and amount > Decimal('0.00')
+            ):
+                activate_paid_training_payment(
+                    training_payment.id,
+                    gateway_ref=flw_ref or str(data.get('id') or tx_ref),
+                    gateway_data=data,
+                )
+                logger.info("TrainingPayment %s confirmed via Flutterwave webhook.", tx_ref)
+            else:
+                logger.warning(
+                    "Flutterwave webhook mismatch for %s: status=%s currency=%s amount=%s expected=%s",
+                    tx_ref, charge_status, currency, amount, training_payment.net_amount_paid
+                )
+            return HttpResponse(status=200)
 
     # Try locating invoice by tx_ref prefix (which contains invoice_ref)
     invoice = None

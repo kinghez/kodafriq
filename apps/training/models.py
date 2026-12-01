@@ -69,6 +69,20 @@ class TrainingProgram(models.Model):
         pricing_str = "Free" if not self.is_paid else self.formatted_price
         return f"{self.title} ({self.duration_weeks} wks) [{pricing_str}]"
 
+    def clean(self):
+        super().clean()
+        price_val = self.price if self.price is not None else Decimal('0.00')
+        if price_val < Decimal('0.00'):
+            raise ValidationError({'price': "Tuition price cannot be negative."})
+        if self.is_free and price_val > Decimal('0.00'):
+            raise ValidationError({
+                'is_free': "Uncheck 'Is free' to charge the entered tuition price, or set price to 0.00 for a free course."
+            })
+        if (not self.is_free) and price_val <= Decimal('0.00'):
+            raise ValidationError({
+                'price': "A paid program (with 'Is free' unchecked) must have a price greater than 0.00."
+            })
+
     @property
     def total_modules(self):
         return self.modules.count()
@@ -439,8 +453,13 @@ class TrainingCoupon(models.Model):
         return f"Coupon [{self.code}] - {val_str} (Uses: {uses})"
 
     def clean(self):
+        super().clean()
         if self.code:
             self.code = self.code.strip().upper()
+        if self.discount_value is None or self.discount_value <= Decimal('0.00'):
+            raise ValidationError({'discount_value': "Discount value must be greater than 0."})
+        if self.discount_type == self.DiscountType.PERCENTAGE and self.discount_value > Decimal('100.00'):
+            raise ValidationError({'discount_value': "Percentage discount cannot exceed 100.00%."})
 
     def save(self, *args, **kwargs):
         if self.code:
@@ -462,6 +481,7 @@ class TrainingCoupon(models.Model):
     def calculate_discount(self, original_price):
         """
         Calculates (discount_amount, final_price) given an original price.
+        Guarantees partial percentage coupons (<100%) never round a paid price down to 0.00.
         """
         orig = Decimal(str(original_price or '0.00'))
         if orig <= Decimal('0.00'):
@@ -475,6 +495,16 @@ class TrainingCoupon(models.Model):
 
         discount = min(orig, max(Decimal('0.00'), discount))
         final_price = max(Decimal('0.00'), orig - discount).quantize(Decimal('0.01'))
+
+        if (
+            self.discount_type == self.DiscountType.PERCENTAGE
+            and Decimal('0.00') < Decimal(str(self.discount_value)) < Decimal('100.00')
+            and orig > Decimal('0.00')
+            and final_price <= Decimal('0.00')
+        ):
+            final_price = Decimal('0.01')
+            discount = max(Decimal('0.00'), orig - final_price).quantize(Decimal('0.01'))
+
         return discount, final_price
 
     def validate_for_candidate(self, program, candidate_profile=None):

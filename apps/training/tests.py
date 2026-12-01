@@ -1,6 +1,11 @@
 from decimal import Decimal
+import hashlib
+import hmac
 import io
+import json
 import os
+from unittest.mock import patch, MagicMock
+from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, Client
 from django.urls import reverse
@@ -10,6 +15,15 @@ from .models import (
     TrainingProgram, ProgramModule, ModuleLesson, LessonProgress, TrainingEnrolment,
     TrainingCoupon, CouponRedemption, TrainingPayment, TrainingMaterial
 )
+
+
+class _MockHTTPResponse:
+    def __init__(self, status_code, payload):
+        self.status_code = status_code
+        self._payload = payload
+
+    def json(self):
+        return self._payload
 
 
 class TrainingPaymentAndAnalyticsTests(TestCase):
@@ -44,10 +58,16 @@ class TrainingPaymentAndAnalyticsTests(TestCase):
         )
 
         self.gateway_cfg = PaymentGatewayConfig.objects.create(
+            default_gateway=PaymentGatewayConfig.GatewayChoice.PAYSTACK,
             paystack_enabled=True,
             paystack_mode=PaymentGatewayConfig.Mode.TEST,
+            paystack_public_key='pk_test_real_unit_key_12345',
+            paystack_secret_key='sk_test_real_unit_sec_67890',
             flutterwave_enabled=True,
             flutterwave_mode=PaymentGatewayConfig.Mode.TEST,
+            flutterwave_public_key='FLWPUBK_TEST-realunitkey-X',
+            flutterwave_secret_key='FLWSECK_TEST-realunitsec-X',
+            flutterwave_secret_hash='flw_unit_secret_hash',
             is_active=True,
         )
 
@@ -68,104 +88,299 @@ class TrainingPaymentAndAnalyticsTests(TestCase):
             content='<p>Module content</p>',
         )
 
-    def test_paid_course_flutterwave_checkout_and_creator_split(self):
+    def test_unified_checkout_ui_hides_gateway_selection_and_sandbox_popups(self):
         self.client.force_login(self.candidate_user)
 
         detail_resp = self.client.get(reverse('training:detail', kwargs={'pk': self.paid_program.pk}))
         self.assertEqual(detail_resp.status_code, 200)
         self.assertContains(detail_resp, '<span class="kf-payable-amount">$40.00</span>')
-        self.assertContains(detail_resp, '<span id="kf-paystack-ghs">620.00</span>')
+        self.assertNotContains(detail_resp, 'btn-pay-flutterwave')
+        self.assertNotContains(detail_resp, 'btn-pay-paystack')
+        self.assertNotContains(detail_resp, 'SANDBOX SIMULATION')
 
-        init_resp = self.client.post(
-            reverse('training:checkout_initiate', kwargs={'pk': self.paid_program.pk}),
-            data={'gateway': 'FLUTTERWAVE'},
-            content_type='application/json',
-        )
-        self.assertEqual(init_resp.status_code, 200)
-        init_data = init_resp.json()
-        self.assertEqual(init_data['status'], 'success')
-        self.assertFalse(init_data['is_free'])
-        self.assertEqual(init_data['amount'], 40.0)
-        self.assertEqual(init_data['currency'], 'USD')
+        checkout_resp = self.client.get(reverse('training:checkout', kwargs={'pk': self.paid_program.pk}))
+        self.assertEqual(checkout_resp.status_code, 200)
+        self.assertContains(checkout_resp, 'btn-complete-payment')
+        self.assertNotContains(checkout_resp, 'btn-pay-flutterwave')
+        self.assertNotContains(checkout_resp, 'btn-pay-paystack')
+        self.assertNotContains(checkout_resp, 'SANDBOX SIMULATION')
 
-        payment_ref = init_data['payment_ref']
-        verify_resp = self.client.post(
-            reverse('training:checkout_verify', kwargs={'pk': self.paid_program.pk}),
-            data={
-                'gateway': 'FLUTTERWAVE',
-                'payment_ref': payment_ref,
-                'transaction_id': f'FLW-{payment_ref}',
-            },
-            content_type='application/json',
-        )
-        self.assertEqual(verify_resp.status_code, 200)
-        verify_data = verify_resp.json()
-        self.assertEqual(verify_data['status'], 'success')
-
-        payment = TrainingPayment.objects.get(payment_ref=payment_ref)
-        self.assertEqual(payment.status, TrainingPayment.PaymentStatus.SUCCESSFUL)
-        self.assertEqual(payment.net_amount_paid, Decimal('40.00'))
-        self.assertEqual(payment.creator_earnings, Decimal('28.00'))
-        self.assertEqual(payment.platform_fee, Decimal('12.00'))
-        self.assertEqual(payment.creator_payout_status, TrainingPayment.CreatorPayoutStatus.PENDING)
-        self.assertEqual(payment.creator, self.staff_creator)
-        self.assertTrue(
-            TrainingEnrolment.objects.filter(candidate=self.candidate_profile, program=self.paid_program).exists()
-        )
-
-    def test_paystack_ghs_conversion_with_50_percent_coupon(self):
+    @patch('apps.billing.services.paystack_ghana.requests.get')
+    @patch('apps.billing.services.paystack_ghana.requests.post')
+    def test_70_percent_coupon_uses_paystack_first_and_blocks_free_bypass(self, mock_post, mock_get):
         coupon = TrainingCoupon.objects.create(
-            code='HALF50',
+            code='SAVE70',
             discount_type=TrainingCoupon.DiscountType.PERCENTAGE,
-            discount_value=Decimal('50.00'),
+            discount_value=Decimal('70.00'),
             max_redemptions=10,
             is_active=True,
         )
         self.client.force_login(self.candidate_user)
 
+        # 1. Validate 70% discount -> 30% payable ($12.00 = GHS 186.00)
         val_resp = self.client.post(
             reverse('training:validate_coupon', kwargs={'pk': self.paid_program.pk}),
-            data={'code': 'HALF50'},
+            data={'code': 'SAVE70'},
         )
         self.assertEqual(val_resp.status_code, 200)
         val_data = val_resp.json()
         self.assertTrue(val_data['valid'])
-        self.assertEqual(val_data['final_price'], '20.00')
-        self.assertEqual(val_data['final_price_ghs'], '310.00')
+        self.assertFalse(val_data['is_100_percent_free'])
+        self.assertEqual(val_data['discount_amount'], '28.00')
+        self.assertEqual(val_data['final_price'], '12.00')
+        self.assertEqual(val_data['final_price_ghs'], '186.00')
 
+        # 2. Direct /enroll/ POST with a 70% coupon MUST NOT enroll candidate
+        enroll_resp = self.client.post(
+            reverse('training:enroll', kwargs={'pk': self.paid_program.pk}),
+            data={'coupon_code': 'SAVE70'},
+        )
+        self.assertEqual(enroll_resp.status_code, 302)
+        self.assertFalse(
+            TrainingEnrolment.objects.filter(candidate=self.candidate_profile, program=self.paid_program).exists()
+        )
+
+        # 3. Checkout page pre-applies ?coupon=SAVE70 cleanly
+        checkout_resp = self.client.get(
+            f"{reverse('training:checkout', kwargs={'pk': self.paid_program.pk})}?coupon=SAVE70"
+        )
+        self.assertEqual(checkout_resp.status_code, 200)
+        self.assertContains(checkout_resp, 'USD 12.00')
+        self.assertContains(checkout_resp, 'GHS <span id="kf-final-ghs">186.00</span>')
+
+        # 4. Initiate automatically tries Paystack first (default)
+        mock_post.return_value = _MockHTTPResponse(200, {
+            'status': True,
+            'data': {
+                'authorization_url': 'https://checkout.paystack.com/test_auth_70',
+                'access_code': 'acc_70',
+            },
+        })
         init_resp = self.client.post(
             reverse('training:checkout_initiate', kwargs={'pk': self.paid_program.pk}),
-            data={'gateway': 'PAYSTACK', 'coupon_code': 'HALF50'},
+            data={'coupon_code': 'SAVE70'},
             content_type='application/json',
         )
         self.assertEqual(init_resp.status_code, 200)
         init_data = init_resp.json()
-        self.assertEqual(init_data['amount'], 20.0)
-        self.assertEqual(init_data['amount_ghs'], 310.0)
-        self.assertEqual(init_data['amount_kobo'], 31000)
-        self.assertEqual(init_data['paystack_currency'], 'GHS')
+        self.assertFalse(init_data['is_free'])
+        self.assertEqual(init_data['gateway'], 'PAYSTACK')
+        self.assertEqual(init_data['amount'], 12.0)
+        self.assertEqual(init_data['amount_ghs'], 186.0)
+        self.assertEqual(init_data['amount_kobo'], 18600)
+        self.assertEqual(init_data['checkout_url'], 'https://checkout.paystack.com/test_auth_70')
+        self.assertFalse(init_data['failover_used'])
+        payment_ref = init_data['payment_ref']
 
-        verify_resp = self.client.post(
-            reverse('training:checkout_verify', kwargs={'pk': self.paid_program.pk}),
-            data={
-                'gateway': 'PAYSTACK',
-                'payment_ref': init_data['payment_ref'],
-                'transaction_id': init_data['payment_ref'],
+        # 5. Tampered / underpaid Paystack verification MUST FAIL without enrolling
+        mock_get.return_value = _MockHTTPResponse(200, {
+            'status': True,
+            'data': {
+                'status': 'success',
+                'reference': payment_ref,
+                'currency': 'GHS',
+                'amount': 100,  # Underpaid (GHS 1.00 instead of GHS 186.00)
             },
+        })
+        bad_verify = self.client.post(
+            reverse('training:checkout_verify', kwargs={'pk': self.paid_program.pk}),
+            data={'payment_ref': payment_ref, 'transaction_id': payment_ref},
             content_type='application/json',
         )
-        self.assertEqual(verify_resp.status_code, 200)
+        self.assertEqual(bad_verify.status_code, 400)
+        self.assertFalse(
+            TrainingEnrolment.objects.filter(candidate=self.candidate_profile, program=self.paid_program).exists()
+        )
 
-        payment = TrainingPayment.objects.get(payment_ref=init_data['payment_ref'])
+        # 6. Mismatched Paystack reference MUST FAIL
+        mismatch_verify = self.client.post(
+            reverse('training:checkout_verify', kwargs={'pk': self.paid_program.pk}),
+            data={'payment_ref': payment_ref, 'transaction_id': 'OTHER-TX-REF'},
+            content_type='application/json',
+        )
+        self.assertEqual(mismatch_verify.status_code, 400)
+        self.assertFalse(
+            TrainingEnrolment.objects.filter(candidate=self.candidate_profile, program=self.paid_program).exists()
+        )
+
+        # 7. Exact Paystack callback confirmation activates enrollment & records 30% payment
+        mock_get.return_value = _MockHTTPResponse(200, {
+            'status': True,
+            'data': {
+                'id': 998877,
+                'status': 'success',
+                'reference': payment_ref,
+                'currency': 'GHS',
+                'amount': 18600,
+            },
+        })
+        cb_resp = self.client.get(
+            f"{reverse('training:checkout_callback', kwargs={'pk': self.paid_program.pk})}?reference={payment_ref}"
+        )
+        self.assertEqual(cb_resp.status_code, 302)
+
+        payment = TrainingPayment.objects.get(payment_ref=payment_ref)
+        self.assertEqual(payment.status, TrainingPayment.PaymentStatus.SUCCESSFUL)
         self.assertEqual(payment.gross_amount, Decimal('40.00'))
-        self.assertEqual(payment.discount_amount, Decimal('20.00'))
-        self.assertEqual(payment.net_amount_paid, Decimal('20.00'))
-        self.assertEqual(payment.creator_earnings, Decimal('14.00'))
-        self.assertEqual(payment.platform_fee, Decimal('6.00'))
+        self.assertEqual(payment.discount_amount, Decimal('28.00'))
+        self.assertEqual(payment.net_amount_paid, Decimal('12.00'))
+        self.assertEqual(payment.creator_earnings, Decimal('8.40'))
+        self.assertEqual(payment.platform_fee, Decimal('3.60'))
+        self.assertEqual(payment.creator_payout_status, TrainingPayment.CreatorPayoutStatus.PENDING)
+        self.assertEqual(payment.creator, self.staff_creator)
 
+        enrolment = TrainingEnrolment.objects.get(candidate=self.candidate_profile, program=self.paid_program)
+        self.assertEqual(enrolment.amount_paid, Decimal('12.00'))
         coupon.refresh_from_db()
         self.assertEqual(coupon.times_redeemed, 1)
         self.assertEqual(CouponRedemption.objects.count(), 1)
+
+        from django.http import Http404, HttpResponse as DjangoHttpResponse
+        from apps.training.views import _get_authorized_enrolment
+
+        # Authorized paid enrolment passes TrainingLearnView gate
+        with patch('apps.training.views.render', return_value=DjangoHttpResponse('OK')):
+            learn_resp = self.client.get(reverse('training:learn', kwargs={'enrolment_id': enrolment.id}))
+            self.assertEqual(learn_resp.status_code, 200)
+
+        # Enrolment backed by an unsettled payment reference is blocked (Http404)
+        payment.status = TrainingPayment.PaymentStatus.PENDING
+        payment.save(update_fields=['status'])
+        with self.assertRaises(Http404):
+            _get_authorized_enrolment(enrolment.id, self.candidate_profile)
+        payment.status = TrainingPayment.PaymentStatus.SUCCESSFUL
+        payment.save(update_fields=['status'])
+
+    @patch('requests.get')
+    @patch('requests.post')
+    def test_automatic_failover_from_paystack_to_flutterwave(self, mock_post, mock_get):
+        self.client.force_login(self.candidate_user)
+
+        called_urls = []
+
+        def post_side_effect(url, **kwargs):
+            called_urls.append(url)
+            if 'api.paystack.co' in url:
+                return _MockHTTPResponse(503, {'status': False, 'message': 'Paystack gateway unavailable'})
+            if 'api.flutterwave.com' in url:
+                return _MockHTTPResponse(200, {
+                    'status': 'success',
+                    'data': {'link': 'https://checkout.flutterwave.com/pay/flw_fallback_123'},
+                })
+            raise AssertionError(f"Unexpected POST URL: {url}")
+
+        mock_post.side_effect = post_side_effect
+
+        init_resp = self.client.post(
+            reverse('training:checkout_initiate', kwargs={'pk': self.paid_program.pk}),
+            data={},
+            content_type='application/json',
+        )
+        self.assertEqual(init_resp.status_code, 200)
+        self.assertEqual(len(called_urls), 2)
+        self.assertIn('api.paystack.co', called_urls[0])
+        self.assertIn('api.flutterwave.com', called_urls[1])
+
+        init_data = init_resp.json()
+        self.assertEqual(init_data['gateway'], 'FLUTTERWAVE')
+        self.assertTrue(init_data['failover_used'])
+        self.assertEqual(init_data['checkout_url'], 'https://checkout.flutterwave.com/pay/flw_fallback_123')
+        payment_ref = init_data['payment_ref']
+
+        # Cancelled Flutterwave callback must NOT enroll
+        cancel_cb = self.client.get(
+            f"{reverse('training:checkout_callback', kwargs={'pk': self.paid_program.pk})}?tx_ref={payment_ref}&status=cancelled"
+        )
+        self.assertEqual(cancel_cb.status_code, 302)
+        self.assertFalse(
+            TrainingEnrolment.objects.filter(candidate=self.candidate_profile, program=self.paid_program).exists()
+        )
+
+        # Valid Flutterwave callback verifies numeric transaction_id & activates enrollment
+        mock_get.return_value = _MockHTTPResponse(200, {
+            'status': 'success',
+            'data': {
+                'id': 55443322,
+                'status': 'successful',
+                'tx_ref': payment_ref,
+                'currency': 'USD',
+                'amount': 40.0,
+            },
+        })
+        ok_cb = self.client.get(
+            f"{reverse('training:checkout_callback', kwargs={'pk': self.paid_program.pk})}?tx_ref={payment_ref}&transaction_id=55443322&status=successful"
+        )
+        self.assertEqual(ok_cb.status_code, 302)
+
+        payment = TrainingPayment.objects.get(payment_ref=payment_ref)
+        self.assertEqual(payment.status, TrainingPayment.PaymentStatus.SUCCESSFUL)
+        self.assertEqual(payment.gateway, TrainingPayment.Gateway.FLUTTERWAVE)
+        self.assertEqual(payment.creator_earnings, Decimal('28.00'))
+        self.assertEqual(payment.platform_fee, Decimal('12.00'))
+        self.assertTrue(
+            TrainingEnrolment.objects.filter(candidate=self.candidate_profile, program=self.paid_program).exists()
+        )
+
+    @patch('apps.billing.services.paystack_ghana.requests.post')
+    def test_paystack_charge_success_webhook_activates_enrolment_idempotently(self, mock_pstk_post):
+        TrainingCoupon.objects.create(
+            code='SAVE70',
+            discount_type=TrainingCoupon.DiscountType.PERCENTAGE,
+            discount_value=Decimal('70.00'),
+            max_redemptions=10,
+            is_active=True,
+        )
+        self.client.force_login(self.candidate_user)
+
+        mock_pstk_post.return_value = _MockHTTPResponse(200, {
+            'status': True,
+            'data': {'authorization_url': 'https://checkout.paystack.com/wh_test', 'access_code': 'acc_wh'},
+        })
+        init_resp = self.client.post(
+            reverse('training:checkout_initiate', kwargs={'pk': self.paid_program.pk}),
+            data={'coupon_code': 'SAVE70'},
+            content_type='application/json',
+        )
+        payment_ref = init_resp.json()['payment_ref']
+
+        # Underpaid webhook must NOT enroll
+        bad_payload = json.dumps({
+            'event': 'charge.success',
+            'data': {'reference': payment_ref, 'status': 'success', 'currency': 'GHS', 'amount': 500},
+        }).encode('utf-8')
+        bad_sig = hmac.new(b'sk_test_real_unit_sec_67890', bad_payload, hashlib.sha512).hexdigest()
+        bad_wh = self.client.post(
+            reverse('billing:paystack_webhook'),
+            data=bad_payload,
+            content_type='application/json',
+            HTTP_X_PAYSTACK_SIGNATURE=bad_sig,
+        )
+        self.assertEqual(bad_wh.status_code, 200)
+        self.assertFalse(
+            TrainingEnrolment.objects.filter(candidate=self.candidate_profile, program=self.paid_program).exists()
+        )
+
+        # Exact webhook activates enrollment once even if replayed
+        ok_payload = json.dumps({
+            'event': 'charge.success',
+            'data': {'reference': payment_ref, 'status': 'success', 'currency': 'GHS', 'amount': 18600},
+        }).encode('utf-8')
+        ok_sig = hmac.new(b'sk_test_real_unit_sec_67890', ok_payload, hashlib.sha512).hexdigest()
+        for _ in range(2):
+            wh_resp = self.client.post(
+                reverse('billing:paystack_webhook'),
+                data=ok_payload,
+                content_type='application/json',
+                HTTP_X_PAYSTACK_SIGNATURE=ok_sig,
+            )
+            self.assertEqual(wh_resp.status_code, 200)
+
+        payment = TrainingPayment.objects.get(payment_ref=payment_ref)
+        self.assertEqual(payment.status, TrainingPayment.PaymentStatus.SUCCESSFUL)
+        self.assertEqual(CouponRedemption.objects.count(), 1)
+        self.assertTrue(
+            TrainingEnrolment.objects.filter(candidate=self.candidate_profile, program=self.paid_program).exists()
+        )
 
     def test_100_percent_coupon_free_checkout(self):
         TrainingCoupon.objects.create(
@@ -179,7 +394,7 @@ class TrainingPaymentAndAnalyticsTests(TestCase):
 
         init_resp = self.client.post(
             reverse('training:checkout_initiate', kwargs={'pk': self.paid_program.pk}),
-            data={'gateway': 'PAYSTACK', 'coupon_code': 'FIRST50'},
+            data={'coupon_code': 'FIRST50'},
             content_type='application/json',
         )
         self.assertEqual(init_resp.status_code, 200)
@@ -191,17 +406,70 @@ class TrainingPaymentAndAnalyticsTests(TestCase):
         self.assertEqual(payment.net_amount_paid, Decimal('0.00'))
         self.assertEqual(payment.creator_payout_status, TrainingPayment.CreatorPayoutStatus.NOT_APPLICABLE)
 
-    def test_disabled_gateway_rejected(self):
-        self.gateway_cfg.paystack_enabled = False
+    def test_unconfigured_or_disabled_gateways_rejected_never_auto_enroll(self):
+        # 1. Mock/blank keys even with enabled=True must NOT pass readiness or auto-verify
+        self.gateway_cfg.paystack_public_key = ''
+        self.gateway_cfg.paystack_secret_key = ''
+        self.gateway_cfg.flutterwave_public_key = 'FLWPUBK_TEST_mock_kodafriq_key'
+        self.gateway_cfg.flutterwave_secret_key = 'FLWSECK_TEST_mock_kodafriq_key'
         self.gateway_cfg.save()
-        self.client.force_login(self.candidate_user)
+        self.assertEqual(self.gateway_cfg.get_ordered_active_gateways(), [])
 
+        self.client.force_login(self.candidate_user)
         resp = self.client.post(
             reverse('training:checkout_initiate', kwargs={'pk': self.paid_program.pk}),
-            data={'gateway': 'PAYSTACK'},
+            data={},
             content_type='application/json',
         )
         self.assertEqual(resp.status_code, 400)
+
+        # 2. A pending payment cannot be verified when keys are missing/mock
+        pending = TrainingPayment.objects.create(
+            payment_ref='KODA-TRN-2026-MOCKFAIL',
+            program=self.paid_program,
+            candidate=self.candidate_profile,
+            gross_amount=Decimal('40.00'),
+            net_amount_paid=Decimal('40.00'),
+            currency='USD',
+            gateway=TrainingPayment.Gateway.PAYSTACK,
+            status=TrainingPayment.PaymentStatus.PENDING,
+        )
+        verify_resp = self.client.post(
+            reverse('training:checkout_verify', kwargs={'pk': self.paid_program.pk}),
+            data={'payment_ref': pending.payment_ref, 'transaction_id': pending.payment_ref},
+            content_type='application/json',
+        )
+        self.assertEqual(verify_resp.status_code, 400)
+        self.assertFalse(
+            TrainingEnrolment.objects.filter(candidate=self.candidate_profile, program=self.paid_program).exists()
+        )
+
+    def test_program_and_coupon_validation_prevents_accidental_free_course(self):
+        bad_prog = TrainingProgram(
+            title='Misconfigured Paid Course',
+            description='Test',
+            is_free=True,
+            price=Decimal('40.00'),
+        )
+        with self.assertRaises(ValidationError):
+            bad_prog.full_clean()
+
+        bad_coupon = TrainingCoupon(
+            code='OVER100',
+            discount_type=TrainingCoupon.DiscountType.PERCENTAGE,
+            discount_value=Decimal('150.00'),
+        )
+        with self.assertRaises(ValidationError):
+            bad_coupon.full_clean()
+
+        partial = TrainingCoupon(
+            code='MOSTLYOFF',
+            discount_type=TrainingCoupon.DiscountType.PERCENTAGE,
+            discount_value=Decimal('99.00'),
+        )
+        disc, fin = partial.calculate_discount(Decimal('0.05'))
+        self.assertEqual(fin, Decimal('0.01'))
+        self.assertEqual(disc, Decimal('0.04'))
 
     def test_staff_revenue_analytics_and_csv_export(self):
         enrolment = TrainingEnrolment.objects.create(

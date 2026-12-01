@@ -27,6 +27,7 @@ class PaymentGatewayConfigAdmin(admin.ModelAdmin):
     form = PaymentGatewayConfigForm
     list_display = (
         'status_badge',
+        'default_gateway_badge',
         'paystack_badge',
         'flutterwave_badge',
         'paystack_key_preview',
@@ -36,9 +37,9 @@ class PaymentGatewayConfigAdmin(admin.ModelAdmin):
     readonly_fields = ('webhook_endpoints_guide', 'created_at', 'updated_at')
 
     fieldsets = (
-        ("Configuration Status", {
-            'fields': ('is_active',),
-            'description': "Activate this configuration to route platform transactions through these API credentials."
+        ("Configuration Status & Routing Priority", {
+            'fields': ('is_active', 'default_gateway'),
+            'description': "Activate this configuration and choose the primary default gateway. When both gateways are active and properly configured, the system tries the default gateway first and automatically switches to the secondary gateway if initialization fails."
         }),
         ("Paystack API Configuration (Ghana Mobile Money & Bank Rails)", {
             'fields': (
@@ -78,9 +79,23 @@ class PaymentGatewayConfigAdmin(admin.ModelAdmin):
         )
     status_badge.short_description = "Status"
 
+    def default_gateway_badge(self, obj):
+        color = "#047857" if obj.default_gateway == 'PAYSTACK' else "#0284c7"
+        return format_html(
+            '<span style="background: {}; color: white; padding: 3px 8px; border-radius: 4px; font-weight: 700; font-size: 11px;">{}</span>',
+            color,
+            obj.default_gateway
+        )
+    default_gateway_badge.short_description = "Default Rail"
+
     def paystack_badge(self, obj):
         if not obj.paystack_enabled:
             return format_html('<span style="color: #94a3b8;">{}</span>', "Disabled")
+        if not obj.is_paystack_ready():
+            return format_html(
+                '<span style="background: #dc2626; color: white; padding: 3px 8px; border-radius: 4px; font-weight: 700; font-size: 11px;">Paystack ({} - Incomplete Keys)</span>',
+                obj.paystack_mode
+            )
         mode_color = "#0284c7" if obj.paystack_mode == 'TEST' else "#059669"
         return format_html(
             '<span style="background: {}; color: white; padding: 3px 8px; border-radius: 4px; font-weight: 700; font-size: 11px;">Paystack ({})</span>',
@@ -92,6 +107,11 @@ class PaymentGatewayConfigAdmin(admin.ModelAdmin):
     def flutterwave_badge(self, obj):
         if not obj.flutterwave_enabled:
             return format_html('<span style="color: #94a3b8;">{}</span>', "Disabled")
+        if not obj.is_flutterwave_ready():
+            return format_html(
+                '<span style="background: #dc2626; color: white; padding: 3px 8px; border-radius: 4px; font-weight: 700; font-size: 11px;">Flutterwave ({} - Incomplete Keys)</span>',
+                obj.flutterwave_mode
+            )
         mode_color = "#d97706" if obj.flutterwave_mode == 'TEST' else "#059669"
         return format_html(
             '<span style="background: {}; color: white; padding: 3px 8px; border-radius: 4px; font-weight: 700; font-size: 11px;">Flutterwave ({})</span>',
@@ -126,7 +146,7 @@ class PaymentGatewayConfigAdmin(admin.ModelAdmin):
                     https://&lt;your-domain&gt;/billing/webhooks/paystack/
                 </code>
                 <div style="font-size: 11px; color: #94a3b8; margin-top: 2px;">
-                    Listens for <code>transfer.success</code> and <code>transfer.failed</code> events. Authenticated via HMAC SHA512.
+                    Listens for <code>charge.success</code> (course tuition) and <code>transfer.success</code> / <code>transfer.failed</code> events. Authenticated via HMAC SHA512.
                 </div>
             </div>
             <div>
