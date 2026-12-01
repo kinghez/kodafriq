@@ -312,8 +312,7 @@
                         Creator-Issued Certificate
                     </span>
                     {% endif %}
-                    {% if user.is_authenticated and user.is_kodafriq_staff or user.is_authenticated and user.id ==
-                    program.creator_id %}
+                    {% if user.is_authenticated and user.is_kodafriq_staff or user.is_authenticated and user.id == program.creator_id %}
                     <a href="{% url 'training:creator_certificates' %}?program={{ program.id }}"
                         style="background: #0f172a; color: #ffffff; font-size: 0.78rem; font-weight: 700; padding: 4px 12px; border-radius: 20px; text-decoration: none; display: inline-flex; align-items: center; gap: 5px;">
                         <i data-feather="sliders" style="width: 12px; height: 12px;"></i> Manage Certificates
@@ -326,19 +325,16 @@
                 </h1>
                 <div class="kf-td-meta-row">
                     <span style="display: inline-flex; align-items: center; gap: 5px;">
-                        <i data-feather="user-check"
-                            style="width: 14px; height: 14px; color: #006fe6; flex-shrink: 0;"></i>
+                        <i data-feather="user-check" style="width: 14px; height: 14px; color: #006fe6; flex-shrink: 0;"></i>
                         <span>Faculty: <strong style="color: #091e42;">{{ program.instructor }}</strong></span>
                     </span>
                     <span class="kf-td-meta-dot">&bull;</span>
                     <span style="display: inline-flex; align-items: center; gap: 5px;">
-                        <i data-feather="clock" style="width: 14px; height: 14px; flex-shrink: 0;"></i> {{
-                        program.duration_weeks }} Weeks Duration
+                        <i data-feather="clock" style="width: 14px; height: 14px; flex-shrink: 0;"></i> {{ program.duration_weeks }} Weeks Duration
                     </span>
                     <span class="kf-td-meta-dot">&bull;</span>
                     <span style="display: inline-flex; align-items: center; gap: 5px;">
-                        <i data-feather="book-open" style="width: 14px; height: 14px; flex-shrink: 0;"></i> {{
-                        modules|length }} Curriculum Modules
+                        <i data-feather="book-open" style="width: 14px; height: 14px; flex-shrink: 0;"></i> {{ modules|length }} Curriculum Modules
                     </span>
                 </div>
             </div>
@@ -374,8 +370,7 @@
                 {% else %}
                 <a href="{% url 'training:learn' enrolment_id=enrolment.id %}"
                     style="display: inline-flex; align-items: center; gap: 8px; background: #006fe6; color: #ffffff; padding: 12px 26px; border-radius: 10px; font-weight: 800; font-size: 0.95rem; text-decoration: none; box-shadow: 0 4px 14px rgba(0, 111, 230, 0.25);">
-                    <i data-feather="play" style="width: 16px; height: 16px;"></i> Resume Course ({{
-                    enrolment.progress_percentage }}%)
+                    <i data-feather="play" style="width: 16px; height: 16px;"></i> Resume Course ({{ enrolment.progress_percentage }}%)
                 </a>
                 {% endif %}
                 {% else %}
@@ -453,8 +448,7 @@
                         <button type="button" id="btn-proceed-checkout" onclick="proceedToCheckout()"
                             style="width: 100%; display: inline-flex; justify-content: center; align-items: center; gap: 8px; background: #006fe6; color: #ffffff; border: none; padding: 12px 18px; border-radius: 10px; font-weight: 800; font-size: 0.92rem; cursor: pointer; box-shadow: 0 4px 12px rgba(0, 111, 230, 0.25); text-align: center;">
                             <i data-feather="lock" style="width: 16px; height: 16px; flex-shrink: 0;"></i>
-                            <span>Proceed to Checkout &mdash; <span class="kf-payable-amount">{{ program.formatted_price
-                                    }}</span></span>
+                            <span>Proceed to Checkout &mdash; <span class="kf-payable-amount">{{ program.formatted_price }}</span></span>
                         </button>
                         {% else %}
                         <div
