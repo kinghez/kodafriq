@@ -32,7 +32,8 @@
             Monthly Pipeline Value
         </div>
         <div style="font-size: 1.85rem; font-weight: 800; color: #059669; margin: 8px 0 4px 0;">
-            ${{ pipeline_value_usd|floatformat:0 }}<span style="font-size: 0.85rem; font-weight: 600; color: #64748b;">/mo</span>
+            ${{ pipeline_value_usd|floatformat:0 }}<span
+                style="font-size: 0.85rem; font-weight: 600; color: #64748b;">/mo</span>
         </div>
         <div style="font-size: 0.78rem; color: #64748b;">Weighted: <strong>${{ weighted_pipeline_value_usd|floatformat:0 }}/mo</strong></div>
     </div>
@@ -57,7 +58,8 @@
             {{ active_vacancies_count }}
         </div>
         <div style="font-size: 0.78rem; color: #64748b;">
-            <span style="color: #d97706; font-weight: 700;">{{ persistent_vacancies_count }}</span> persistent &gt;30 days
+            <span style="color: #d97706; font-weight: 700;">{{ persistent_vacancies_count }}</span> persistent &gt;30
+            days
         </div>
     </div>
 
@@ -70,7 +72,8 @@
             {{ active_opportunities_count }}
         </div>
         <div style="font-size: 0.78rem; color: #64748b;">
-            <a href="{% url 'growth_os:pipeline_kanban' %}" style="color: #006fe6; text-decoration: none; font-weight: 700;">
+            <a href="{% url 'growth_os:pipeline_kanban' %}"
+                style="color: #006fe6; text-decoration: none; font-weight: 700;">
                 Open Kanban Board &rarr;
             </a>
         </div>
@@ -92,32 +95,38 @@
 
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px;">
         {% for opp in overdue_followups %}
-        <div style="background: #ffffff; border: 1px solid #fecaca; border-radius: 8px; padding: 12px; display: flex; justify-content: space-between; align-items: center;">
+        <div
+            style="background: #ffffff; border: 1px solid #fecaca; border-radius: 8px; padding: 12px; display: flex; justify-content: space-between; align-items: center;">
             <div>
-                <a href="{% url 'growth_os:lead_detail' opp.lead.id %}" style="font-size: 0.88rem; font-weight: 700; color: #091e42; text-decoration: none;">
+                <a href="{% url 'growth_os:lead_detail' opp.lead.id %}"
+                    style="font-size: 0.88rem; font-weight: 700; color: #091e42; text-decoration: none;">
                     {{ opp.lead.company_name }}
                 </a>
                 <div style="font-size: 0.75rem; color: #dc2626; font-weight: 700; margin-top: 2px;">
                     Overdue: {{ opp.next_follow_up_date|date:"M d, Y" }} ({{ opp.get_stage_display }})
                 </div>
             </div>
-            <a href="{% url 'growth_os:lead_detail' opp.lead.id %}" class="gos-btn-secondary" style="padding: 4px 10px; font-size: 0.75rem; color: #dc2626 !important; border-color: #fecaca;">
+            <a href="{% url 'growth_os:lead_detail' opp.lead.id %}" class="gos-btn-secondary"
+                style="padding: 4px 10px; font-size: 0.75rem; color: #dc2626 !important; border-color: #fecaca;">
                 Contact
             </a>
         </div>
         {% endfor %}
 
         {% for opp in today_followups %}
-        <div style="background: #ffffff; border: 1px solid #fde68a; border-radius: 8px; padding: 12px; display: flex; justify-content: space-between; align-items: center;">
+        <div
+            style="background: #ffffff; border: 1px solid #fde68a; border-radius: 8px; padding: 12px; display: flex; justify-content: space-between; align-items: center;">
             <div>
-                <a href="{% url 'growth_os:lead_detail' opp.lead.id %}" style="font-size: 0.88rem; font-weight: 700; color: #091e42; text-decoration: none;">
+                <a href="{% url 'growth_os:lead_detail' opp.lead.id %}"
+                    style="font-size: 0.88rem; font-weight: 700; color: #091e42; text-decoration: none;">
                     {{ opp.lead.company_name }}
                 </a>
                 <div style="font-size: 0.75rem; color: #d97706; font-weight: 700; margin-top: 2px;">
                     Due Today: {{ opp.get_stage_display }}
                 </div>
             </div>
-            <a href="{% url 'growth_os:lead_detail' opp.lead.id %}" class="gos-btn-secondary" style="padding: 4px 10px; font-size: 0.75rem; color: #d97706 !important; border-color: #fde68a;">
+            <a href="{% url 'growth_os:lead_detail' opp.lead.id %}" class="gos-btn-secondary"
+                style="padding: 4px 10px; font-size: 0.75rem; color: #d97706 !important; border-color: #fde68a;">
                 Follow Up
             </a>
         </div>
@@ -139,10 +148,13 @@
 
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 14px;">
         {% for step in funnel_metrics %}
-        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; text-align: center;">
+        <div
+            style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; text-align: center;">
             <div style="font-size: 0.75rem; font-weight: 700; color: #64748b; text-transform: uppercase;">{{ step.name }}</div>
-            <div style="font-size: 1.6rem; font-weight: 800; color: #091e42; margin: 6px 0 2px 0;">{{ step.count }}</div>
-            <div style="font-size: 0.82rem; font-weight: 700; color: {% if forloop.last %}#059669{% else %}#006fe6{% endif %};">
+            <div style="font-size: 1.6rem; font-weight: 800; color: #091e42; margin: 6px 0 2px 0;">{{ step.count }}
+            </div>
+            <div
+                style="font-size: 0.82rem; font-weight: 700; color: {% if forloop.last %}#059669{% else %}#006fe6{% endif %};">
                 {{ step.pct }}% conversion
             </div>
         </div>
@@ -158,62 +170,75 @@
             <i data-feather="grid" style="width: 18px; height: 18px; color: #006fe6;"></i>
             GrowthOS Dual-Score Priority Quadrants
         </h3>
-        <span style="font-size: 0.8rem; color: #64748b;">Categorized by Hiring Intent (0-100) vs. Kodafriq Talent Fit (0-100)</span>
+        <span style="font-size: 0.8rem; color: #64748b;">Categorized by Hiring Intent (0-100) vs. Kodafriq Talent Fit
+            (0-100)</span>
     </div>
 
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px;">
         <!-- Quadrant 1 -->
         <a href="{% url 'growth_os:lead_list' %}?tier=1" style="text-decoration: none; color: inherit;">
-            <div style="background: #fef2f2; border: 1.5px solid #fecaca; border-radius: 12px; padding: 18px; transition: transform 0.2s, box-shadow 0.2s;" onmouseover="this.style.transform='translateY(-2px)'" onmouseout="this.style.transform='translateY(0)'">
+            <div style="background: #fef2f2; border: 1.5px solid #fecaca; border-radius: 12px; padding: 18px; transition: transform 0.2s, box-shadow 0.2s;"
+                onmouseover="this.style.transform='translateY(-2px)'" onmouseout="this.style.transform='translateY(0)'">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
                     <span class="tier-badge tier-badge-1">🔥 Tier 1: Prime Target</span>
                     <span style="font-size: 1.5rem; font-weight: 800; color: #dc2626;">{{ tier_1_count }}</span>
                 </div>
-                <div style="font-size: 0.82rem; font-weight: 700; color: #991b1b; margin-bottom: 4px;">High Intent (&ge;60) + High Fit (&ge;60)</div>
+                <div style="font-size: 0.82rem; font-weight: 700; color: #991b1b; margin-bottom: 4px;">High Intent
+                    (&ge;60) + High Fit (&ge;60)</div>
                 <p style="font-size: 0.78rem; color: #7f1d1d; margin: 0; line-height: 1.4;">
-                    Active persistent hiring demand + immediate matched Kodafriq candidate bench. Dispatch personalized candidate shortlists now.
+                    Active persistent hiring demand + immediate matched Kodafriq candidate bench. Dispatch personalized
+                    candidate shortlists now.
                 </p>
             </div>
         </a>
 
         <!-- Quadrant 2 -->
         <a href="{% url 'growth_os:lead_list' %}?tier=2" style="text-decoration: none; color: inherit;">
-            <div style="background: #fffbeb; border: 1.5px solid #fde68a; border-radius: 12px; padding: 18px; transition: transform 0.2s, box-shadow 0.2s;" onmouseover="this.style.transform='translateY(-2px)'" onmouseout="this.style.transform='translateY(0)'">
+            <div style="background: #fffbeb; border: 1.5px solid #fde68a; border-radius: 12px; padding: 18px; transition: transform 0.2s, box-shadow 0.2s;"
+                onmouseover="this.style.transform='translateY(-2px)'" onmouseout="this.style.transform='translateY(0)'">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
                     <span class="tier-badge tier-badge-2">🟡 Tier 2: Active Hiring</span>
                     <span style="font-size: 1.5rem; font-weight: 800; color: #d97706;">{{ tier_2_count }}</span>
                 </div>
-                <div style="font-size: 0.82rem; font-weight: 700; color: #92400e; margin-bottom: 4px;">High Intent (&ge;60) + Low Fit (&lt;60)</div>
+                <div style="font-size: 0.82rem; font-weight: 700; color: #92400e; margin-bottom: 4px;">High Intent
+                    (&ge;60) + Low Fit (&lt;60)</div>
                 <p style="font-size: 0.78rem; color: #78350f; margin: 0; line-height: 1.4;">
-                    Urgent client hiring needs with specialized skill gaps. Direct talent acquisition or train candidates via Academy modules.
+                    Urgent client hiring needs with specialized skill gaps. Direct talent acquisition or train
+                    candidates via Academy modules.
                 </p>
             </div>
         </a>
 
         <!-- Quadrant 3 -->
         <a href="{% url 'growth_os:lead_list' %}?tier=3" style="text-decoration: none; color: inherit;">
-            <div style="background: #eff6ff; border: 1.5px solid #bfdbfe; border-radius: 12px; padding: 18px; transition: transform 0.2s, box-shadow 0.2s;" onmouseover="this.style.transform='translateY(-2px)'" onmouseout="this.style.transform='translateY(0)'">
+            <div style="background: #eff6ff; border: 1.5px solid #bfdbfe; border-radius: 12px; padding: 18px; transition: transform 0.2s, box-shadow 0.2s;"
+                onmouseover="this.style.transform='translateY(-2px)'" onmouseout="this.style.transform='translateY(0)'">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
                     <span class="tier-badge tier-badge-3">🔵 Tier 3: Passive Nurture</span>
                     <span style="font-size: 1.5rem; font-weight: 800; color: #2563eb;">{{ tier_3_count }}</span>
                 </div>
-                <div style="font-size: 0.82rem; font-weight: 700; color: #1e40af; margin-bottom: 4px;">Low Intent (&lt;60) + High Fit (&ge;60)</div>
+                <div style="font-size: 0.82rem; font-weight: 700; color: #1e40af; margin-bottom: 4px;">Low Intent
+                    (&lt;60) + High Fit (&ge;60)</div>
                 <p style="font-size: 0.78rem; color: #1e3a8a; margin: 0; line-height: 1.4;">
-                    Strong alignment with Kodafriq core competency (Billing/Coding). Low active vacancies; maintain monthly relationship touches.
+                    Strong alignment with Kodafriq core competency (Billing/Coding). Low active vacancies; maintain
+                    monthly relationship touches.
                 </p>
             </div>
         </a>
 
         <!-- Quadrant 4 -->
         <a href="{% url 'growth_os:lead_list' %}?tier=4" style="text-decoration: none; color: inherit;">
-            <div style="background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 12px; padding: 18px; transition: transform 0.2s, box-shadow 0.2s;" onmouseover="this.style.transform='translateY(-2px)'" onmouseout="this.style.transform='translateY(0)'">
+            <div style="background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 12px; padding: 18px; transition: transform 0.2s, box-shadow 0.2s;"
+                onmouseover="this.style.transform='translateY(-2px)'" onmouseout="this.style.transform='translateY(0)'">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
                     <span class="tier-badge tier-badge-4">⚪ Tier 4: Low Priority</span>
                     <span style="font-size: 1.5rem; font-weight: 800; color: #64748b;">{{ tier_4_count }}</span>
                 </div>
-                <div style="font-size: 0.82rem; font-weight: 700; color: #475569; margin-bottom: 4px;">Low Intent (&lt;60) + Low Fit (&lt;60)</div>
+                <div style="font-size: 0.82rem; font-weight: 700; color: #475569; margin-bottom: 4px;">Low Intent
+                    (&lt;60) + Low Fit (&lt;60)</div>
                 <p style="font-size: 0.78rem; color: #475569; margin: 0; line-height: 1.4;">
-                    Discovered or unverified organizations with no active hiring signals. Keep archived or auto-scan periodically for new signals.
+                    Discovered or unverified organizations with no active hiring signals. Keep archived or auto-scan
+                    periodically for new signals.
                 </p>
             </div>
         </a>
@@ -229,7 +254,8 @@
                 <i data-feather="target" style="width: 18px; height: 18px; color: #dc2626;"></i>
                 Prime Outbound Targets (Tier 1 Leads)
             </h3>
-            <a href="{% url 'growth_os:lead_list' %}?tier=1" style="font-size: 0.8rem; font-weight: 600; color: #006fe6; text-decoration: none;">
+            <a href="{% url 'growth_os:lead_list' %}?tier=1"
+                style="font-size: 0.8rem; font-weight: 600; color: #006fe6; text-decoration: none;">
                 View All Tier 1 &rarr;
             </a>
         </div>
@@ -237,15 +263,18 @@
         {% if top_priority_leads %}
         <div style="display: flex; flex-direction: column; gap: 12px;">
             {% for lead in top_priority_leads %}
-            <div style="border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; background: #ffffff; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;">
+            <div
+                style="border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; background: #ffffff; display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;">
                 <div class="gos-flex-main">
                     <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
-                        <a href="{% url 'growth_os:lead_detail' lead.id %}" style="font-size: 0.95rem; font-weight: 700; color: #091e42; text-decoration: none;">
+                        <a href="{% url 'growth_os:lead_detail' lead.id %}"
+                            style="font-size: 0.95rem; font-weight: 700; color: #091e42; text-decoration: none;">
                             {{ lead.company_name }}
                         </a>
                         <span class="tier-badge tier-badge-1">Tier 1</span>
                     </div>
-                    <div style="font-size: 0.78rem; color: #64748b; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                    <div
+                        style="font-size: 0.78rem; color: #64748b; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
                         <span><i data-feather="globe" style="width: 12px; height: 12px;"></i> {{ lead.domain }}</span>
                         <span>&bull;</span>
                         <span>{{ lead.get_industry_vertical_display }}</span>
@@ -256,14 +285,16 @@
 
                 <div style="display: flex; align-items: center; gap: 16px;">
                     <div style="text-align: right;">
-                        <div style="font-size: 0.72rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Intent / Fit</div>
+                        <div style="font-size: 0.72rem; font-weight: 700; color: #64748b; text-transform: uppercase;">
+                            Intent / Fit</div>
                         <div style="display: flex; align-items: center; gap: 6px; margin-top: 2px;">
                             <span class="score-badge score-high" title="Hiring Intent">{{ lead.hiring_intent_score }}%</span>
                             <span class="score-badge score-high" title="Talent Fit">{{ lead.talent_fit_score }}%</span>
                         </div>
                     </div>
 
-                    <a href="{% url 'growth_os:lead_detail' lead.id %}" class="gos-btn-secondary" style="padding: 6px 12px; font-size: 0.8rem;">
+                    <a href="{% url 'growth_os:lead_detail' lead.id %}" class="gos-btn-secondary"
+                        style="padding: 6px 12px; font-size: 0.8rem;">
                         View Dossier
                     </a>
                 </div>
@@ -273,8 +304,10 @@
         {% else %}
         <div style="text-align: center; padding: 36px 20px; color: #64748b;">
             <i data-feather="inbox" style="width: 36px; height: 36px; color: #cbd5e1; margin-bottom: 8px;"></i>
-            <p style="font-size: 0.9rem; font-weight: 600; color: #091e42; margin-bottom: 4px;">No Tier 1 Leads Identified Yet</p>
-            <p style="font-size: 0.8rem; margin-bottom: 16px;">Add new healthcare employers with vacancies and contacts to trigger high priority classification.</p>
+            <p style="font-size: 0.9rem; font-weight: 600; color: #091e42; margin-bottom: 4px;">No Tier 1 Leads
+                Identified Yet</p>
+            <p style="font-size: 0.8rem; margin-bottom: 16px;">Add new healthcare employers with vacancies and contacts
+                to trigger high priority classification.</p>
             <a href="{% url 'growth_os:lead_create' %}" class="gos-btn-primary" style="display: inline-flex;">
                 <i data-feather="plus" style="width: 14px; height: 14px;"></i>
                 Add Employer Lead
@@ -296,20 +329,22 @@
         {% if recent_activities %}
         <div style="display: flex; flex-direction: column; gap: 14px;">
             {% for act in recent_activities %}
-            <div style="display: flex; align-items: flex-start; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #f1f5f9;">
-                <div style="width: 32px; height: 32px; border-radius: 8px; background: #eff6ff; color: #006fe6; display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 2px;">
+            <div
+                style="display: flex; align-items: flex-start; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #f1f5f9;">
+                <div
+                    style="width: 32px; height: 32px; border-radius: 8px; background: #eff6ff; color: #006fe6; display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 2px;">
                     {% if act.activity_type == 'NOTE' %}
-                        <i data-feather="file-text" style="width: 15px; height: 15px;"></i>
+                    <i data-feather="file-text" style="width: 15px; height: 15px;"></i>
                     {% elif act.activity_type == 'CALL' %}
-                        <i data-feather="phone-call" style="width: 15px; height: 15px;"></i>
+                    <i data-feather="phone-call" style="width: 15px; height: 15px;"></i>
                     {% elif act.activity_type == 'EMAIL_SENT' %}
-                        <i data-feather="mail" style="width: 15px; height: 15px;"></i>
+                    <i data-feather="mail" style="width: 15px; height: 15px;"></i>
                     {% elif act.activity_type == 'MEETING' %}
-                        <i data-feather="calendar" style="width: 15px; height: 15px;"></i>
+                    <i data-feather="calendar" style="width: 15px; height: 15px;"></i>
                     {% elif act.activity_type == 'STAGE_CHANGE' %}
-                        <i data-feather="arrow-right-circle" style="width: 15px; height: 15px; color: #10b981;"></i>
+                    <i data-feather="arrow-right-circle" style="width: 15px; height: 15px; color: #10b981;"></i>
                     {% else %}
-                        <i data-feather="activity" style="width: 15px; height: 15px;"></i>
+                    <i data-feather="activity" style="width: 15px; height: 15px;"></i>
                     {% endif %}
                 </div>
 
@@ -317,15 +352,18 @@
                     <div style="font-size: 0.85rem; font-weight: 600; color: #091e42; line-height: 1.3;">
                         {{ act.summary }}
                     </div>
-                    <div style="font-size: 0.75rem; color: #64748b; margin-top: 2px; display: flex; align-items: center; gap: 6px;">
-                        <a href="{% url 'growth_os:lead_detail' act.lead.id %}" style="color: #006fe6; text-decoration: none; font-weight: 600;">
+                    <div
+                        style="font-size: 0.75rem; color: #64748b; margin-top: 2px; display: flex; align-items: center; gap: 6px;">
+                        <a href="{% url 'growth_os:lead_detail' act.lead.id %}"
+                            style="color: #006fe6; text-decoration: none; font-weight: 600;">
                             {{ act.lead.company_name }}
                         </a>
                         <span>&bull;</span>
                         <span>{{ act.created_at|timesince }} ago</span>
                     </div>
                     {% if act.details %}
-                    <div style="font-size: 0.75rem; color: #475569; background: #f8fafc; padding: 6px 10px; border-radius: 6px; margin-top: 6px; border-left: 2px solid #cbd5e1;">
+                    <div
+                        style="font-size: 0.75rem; color: #475569; background: #f8fafc; padding: 6px 10px; border-radius: 6px; margin-top: 6px; border-left: 2px solid #cbd5e1;">
                         {{ act.details|truncatechars:120 }}
                     </div>
                     {% endif %}
@@ -342,4 +380,3 @@
     </div>
 </div>
 {% endblock %}
-

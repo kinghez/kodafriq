@@ -1,6 +1,13 @@
 import csv
 import json
+import logging
+import re
+import smtplib
 from decimal import Decimal
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.mail import EmailMultiAlternatives
+from django.core.validators import validate_email
 from django.shortcuts import render, get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
 from django.views import View
@@ -10,12 +17,14 @@ from django.contrib import messages
 from django.db.models import Q, Sum, Avg, Count
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.core.paginator import Paginator, PageNotAnInteger, EmptyPage
-
 from django.utils import timezone
+from django.utils.html import escape
+
+logger = logging.getLogger(__name__)
 from .models import (
     EmployerLead, LeadContact, HiringSignal, TalentReverseMatch,
     OutreachMessage, CRMOpportunity, CRMActivity, GrowthAutomationLog,
-    normalize_company_domain
+    GrowthOSAIConfig, normalize_company_domain
 )
 from .forms import (
     EmployerLeadForm, LeadContactForm, HiringSignalForm,
@@ -313,9 +322,13 @@ class EmployerLeadDetailView(StaffRequiredMixin, DetailView):
 
         ctx['contacts'] = lead.contacts.all()
         ctx['vacancies'] = lead.vacancies.all()
-        ctx['talent_matches'] = lead.talent_matches.select_related(
-            'candidate', 'candidate__user', 'vacancy'
-        ).prefetch_related('candidate__skills__skill').order_by('-match_score')[:15]
+        ctx['talent_matches'] = (
+            lead.talent_matches.select_related('candidate', 'candidate__user', 'vacancy')
+            .prefetch_related('candidate__skills__skill')
+            .filter(candidate__user__is_active=True, match_score__gte=Decimal('45.00'))
+            .exclude(candidate__availability_status=CandidateProfile.Availability.NOT_LOOKING)
+            .order_by('-is_shortlisted', '-match_score')[:15]
+        )
 
         ctx['activities'] = lead.activities.select_related('performed_by').order_by('-created_at')[:30]
 
@@ -336,9 +349,19 @@ class EmployerLeadDetailView(StaffRequiredMixin, DetailView):
         ctx['vacancy_form'] = HiringSignalForm()
         ctx['activity_form'] = CRMActivityForm()
 
-        # Outreaches
+        # Outreaches & AI Outreach Studio defaults
+        ai_cfg = _get_outreach_ai_config()
         ctx['outreaches'] = lead.outreaches.select_related('contact').order_by('-created_at')[:10]
         ctx['outreach_form'] = OutreachGenerateForm()
+        ctx['default_sender_email'] = ai_cfg['default_sender_email']
+        ctx['default_recipient_email'] = lead.display_email
+        ctx['openrouter_configured'] = ai_cfg['openrouter_configured']
+        ctx['openrouter_model'] = ai_cfg['openrouter_model']
+        ctx['openrouter_admin_url'] = ai_cfg['openrouter_admin_url']
+
+        preview_id = self.request.GET.get('preview_outreach', '').strip()
+        if preview_id:
+            ctx['preview_outreach'] = lead.outreaches.filter(id=preview_id).first()
 
         return ctx
 
@@ -2035,6 +2058,7 @@ class OutreachQueueView(StaffRequiredMixin, ListView):
             qs = qs.filter(
                 Q(lead__company_name__icontains=q) |
                 Q(contact__full_name__icontains=q) |
+                Q(recipient_email__icontains=q) |
                 Q(subject__icontains=q)
             )
 
@@ -2046,7 +2070,12 @@ class OutreachQueueView(StaffRequiredMixin, ListView):
         context['sent_count'] = OutreachMessage.objects.filter(status=OutreachMessage.Status.SENT).count()
         context['replied_count'] = OutreachMessage.objects.filter(status=OutreachMessage.Status.REPLIED).count()
         context['rejected_count'] = OutreachMessage.objects.filter(status=OutreachMessage.Status.REJECTED).count()
+        ai_cfg = _get_outreach_ai_config()
         context['all_count'] = OutreachMessage.objects.count()
+        context['default_sender_email'] = ai_cfg['default_sender_email']
+        context['openrouter_configured'] = ai_cfg['openrouter_configured']
+        context['openrouter_model'] = ai_cfg['openrouter_model']
+        context['openrouter_admin_url'] = ai_cfg['openrouter_admin_url']
 
         context['current_status'] = self.request.GET.get('status', 'DRAFT_PENDING_APPROVAL').upper()
         context['current_channel'] = self.request.GET.get('channel', '').upper()
@@ -2054,18 +2083,124 @@ class OutreachQueueView(StaffRequiredMixin, ListView):
         return context
 
 
+def _get_outreach_ai_config() -> dict:
+    """Reads live OpenRouter AI and sender configuration from the Control Panel (GrowthOSAIConfig)."""
+    cfg = GrowthOSAIConfig.get_active()
+    try:
+        admin_url = reverse('admin:growth_os_growthosaiconfig_changelist')
+    except Exception:
+        admin_url = '/admin/growth_os/growthosaiconfig/'
+    return {
+        'config': cfg,
+        'default_sender_email': (cfg.default_sender_email or 'support@kodafriq.com').strip() or 'support@kodafriq.com',
+        'openrouter_configured': cfg.is_configured(),
+        'openrouter_model': (cfg.openrouter_model or 'openrouter/free').strip() or 'openrouter/free',
+        'openrouter_admin_url': admin_url,
+    }
+
+
+def _is_ajax_request(request) -> bool:
+    return (
+        request.headers.get('x-requested-with') == 'XMLHttpRequest'
+        or 'application/json' in request.headers.get('Accept', '')
+        or (request.content_type or '').startswith('application/json')
+    )
+
+
+def _extract_post_data(request) -> dict:
+    if (request.content_type or '').startswith('application/json') and request.body:
+        try:
+            parsed = json.loads(request.body.decode('utf-8'))
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+    return request.POST
+
+
+def _build_outreach_html(body_text: str) -> str:
+    escaped = escape(body_text or '')
+    linked = re.sub(
+        r'(https?://[^\s<]+)',
+        r'<a href="\1" style="color: #006fe6; text-decoration: underline;">\1</a>',
+        escaped,
+    )
+    paragraphs = [p.strip() for p in linked.split('\n\n') if p.strip()]
+    html_paragraphs = ''.join(
+        f'<p style="margin: 0 0 14px 0; line-height: 1.6; color: #1e293b;">{p.replace(chr(10), "<br>")}</p>'
+        for p in paragraphs
+    )
+    return (
+        '<div style="font-family: -apple-system, BlinkMacSystemFont, \'Segoe UI\', Roboto, Arial, sans-serif; '
+        'font-size: 15px; max-width: 640px; color: #1e293b;">'
+        f'{html_paragraphs}'
+        '</div>'
+    )
+
+
+def _dispatch_outreach_email(outreach: OutreachMessage, sender_email: str, recipient_email: str):
+    """Validates and delivers an approved email outreach via Django's configured SMTP/email backend."""
+    if not recipient_email:
+        raise ValueError("Please enter and confirm a recipient email address before sending.")
+    try:
+        validate_email(recipient_email)
+    except ValidationError:
+        raise ValueError(f"Invalid recipient email address: '{recipient_email}'.")
+
+    if not sender_email:
+        sender_email = _get_outreach_ai_config()['default_sender_email']
+    try:
+        validate_email(sender_email)
+    except ValidationError:
+        raise ValueError(f"Invalid sender email address: '{sender_email}'.")
+
+    html_body = _build_outreach_html(outreach.body_text)
+    msg = EmailMultiAlternatives(
+        subject=outreach.subject,
+        body=outreach.body_text,
+        from_email=sender_email,
+        to=[recipient_email],
+        reply_to=[sender_email],
+    )
+    msg.attach_alternative(html_body, "text/html")
+
+    try:
+        msg.send(fail_silently=False)
+    except smtplib.SMTPSenderRefused:
+        host_user = (getattr(settings, 'EMAIL_HOST_USER', '') or '').strip()
+        if host_user and host_user.lower() != sender_email.lower():
+            fallback_from = f"Kodafriq <{host_user}>"
+            retry_msg = EmailMultiAlternatives(
+                subject=outreach.subject,
+                body=outreach.body_text,
+                from_email=fallback_from,
+                to=[recipient_email],
+                reply_to=[sender_email],
+            )
+            retry_msg.attach_alternative(html_body, "text/html")
+            retry_msg.send(fail_silently=False)
+        else:
+            raise
+
+
 class OutreachGenerateView(StaffRequiredMixin, View):
     """
-    Triggers AI-powered pitch generation for an EmployerLead.
+    Triggers OpenRouter AI-powered pitch generation for an EmployerLead.
+    Supports both interactive AJAX modal preview and standard form submission.
     """
     def post(self, request, lead_id):
         lead = get_object_or_404(EmployerLead, id=lead_id)
-        form = OutreachGenerateForm(request.POST)
+        payload = _extract_post_data(request)
+        form = OutreachGenerateForm(payload)
+        is_ajax = _is_ajax_request(request)
 
         if form.is_valid():
             channel = form.cleaned_data['channel']
             sequence_step = int(form.cleaned_data['sequence_step'])
             contact_id = form.cleaned_data.get('contact_id')
+            recipient_email = (form.cleaned_data.get('recipient_email') or '').strip()
+            sender_email = (form.cleaned_data.get('sender_email') or '').strip()
+            custom_instructions = (form.cleaned_data.get('custom_instructions') or '').strip()
 
             contact = None
             if contact_id:
@@ -2078,65 +2213,221 @@ class OutreachGenerateView(StaffRequiredMixin, View):
                 contact=contact,
                 channel=channel,
                 sequence_step=sequence_step,
-                request=request
+                request=request,
+                recipient_email=recipient_email,
+                sender_email=sender_email,
+                custom_instructions=custom_instructions,
             )
+            meta = getattr(outreach, 'generation_meta', {})
+
+            if is_ajax:
+                return JsonResponse({
+                    'success': True,
+                    'outreach_id': str(outreach.id),
+                    'lead_id': str(lead.id),
+                    'company_name': lead.company_name,
+                    'channel': outreach.channel,
+                    'channel_display': outreach.get_channel_display(),
+                    'sequence_step': outreach.sequence_step,
+                    'sender_email': outreach.sender_email,
+                    'recipient_email': outreach.recipient_email,
+                    'subject': outreach.subject,
+                    'body_text': outreach.body_text,
+                    'used_ai': bool(meta.get('used_ai')),
+                    'ai_model_used': meta.get('ai_model_used') or outreach.ai_model_used,
+                    'ai_error': meta.get('ai_error', ''),
+                    'approve_url': reverse('growth_os:outreach_approve', kwargs={'pk': outreach.id}),
+                    'save_url': reverse('growth_os:outreach_save_draft', kwargs={'pk': outreach.id}),
+                    'reject_url': reverse('growth_os:outreach_reject', kwargs={'pk': outreach.id}),
+                    'shortlist_url': request.build_absolute_uri(
+                        reverse('growth_os:public_shortlist', kwargs={'pk': lead.id})
+                    ),
+                })
 
             messages.success(
                 request,
-                f"Generated Step {sequence_step} {channel.upper()} pitch for {lead.company_name} and queued for approval."
+                f"Generated Step {sequence_step} {channel.upper()} pitch for {lead.company_name}. Review and confirm before sending."
             )
-        else:
-            messages.error(request, "Failed to generate outreach pitch: invalid parameters.")
+            next_url = payload.get('next') or (
+                reverse('growth_os:lead_detail', kwargs={'pk': lead.id}) + f"?preview_outreach={outreach.id}"
+            )
+            return redirect(next_url)
 
-        next_url = request.POST.get('next') or reverse('growth_os:lead_detail', kwargs={'pk': lead.id})
+        if is_ajax:
+            return JsonResponse({
+                'success': False,
+                'error': 'Invalid outreach parameters. Please verify recipient and sender email fields.',
+                'errors': form.errors,
+            }, status=400)
+
+        messages.error(request, "Failed to generate outreach pitch: invalid parameters.")
+        next_url = payload.get('next') or reverse('growth_os:lead_detail', kwargs={'pk': lead.id})
+        return redirect(next_url)
+
+
+class OutreachSaveDraftView(StaffRequiredMixin, View):
+    """
+    Saves admin edits (sender email, recipient email, subject, body) to a draft
+    without sending it yet.
+    """
+    def post(self, request, pk):
+        outreach = get_object_or_404(OutreachMessage, id=pk)
+        payload = _extract_post_data(request)
+        is_ajax = _is_ajax_request(request)
+
+        subject = (payload.get('subject') or '').strip()
+        body_text = (payload.get('body_text') or '').strip()
+        recipient_email = (payload.get('recipient_email') or '').strip()
+        sender_email = (payload.get('sender_email') or '').strip()
+
+        if subject:
+            outreach.subject = subject[:255]
+        if body_text:
+            outreach.body_text = body_text
+        if 'recipient_email' in payload:
+            outreach.recipient_email = recipient_email
+        if sender_email:
+            outreach.sender_email = sender_email
+        elif not outreach.sender_email:
+            outreach.sender_email = _get_outreach_ai_config()['default_sender_email']
+
+        outreach.save()
+
+        if is_ajax:
+            return JsonResponse({
+                'success': True,
+                'outreach_id': str(outreach.id),
+                'sender_email': outreach.sender_email,
+                'recipient_email': outreach.recipient_email,
+                'subject': outreach.subject,
+                'body_text': outreach.body_text,
+                'message': 'Outreach draft changes saved.',
+            })
+
+        messages.success(request, f"Saved changes to outreach draft for {outreach.lead.company_name}.")
+        next_url = payload.get('next') or reverse('growth_os:outreach_queue')
         return redirect(next_url)
 
 
 class OutreachApproveSendView(StaffRequiredMixin, View):
     """
-    Staff action to approve and mark an outreach message as dispatched.
-    Advances pipeline stage to STAGE_5_OUTREACH_SENT and logs CRM activity.
+    Staff action to approve, optionally edit, dispatch via email (when channel=EMAIL),
+    advance pipeline stage to STAGE_5_OUTREACH_SENT, and log CRM activity.
     """
     def post(self, request, pk):
         outreach = get_object_or_404(OutreachMessage, id=pk)
+        payload = _extract_post_data(request)
+        is_ajax = _is_ajax_request(request)
+        was_already_sent = outreach.status in [OutreachMessage.Status.SENT, OutreachMessage.Status.REPLIED]
 
-        # Allow inline copy edits during approval
-        subject = request.POST.get('subject', '').strip()
-        body_text = request.POST.get('body_text', '').strip()
+        # Allow inline edits during approval
+        subject = (payload.get('subject') or '').strip()
+        body_text = (payload.get('body_text') or '').strip()
         if subject:
-            outreach.subject = subject
+            outreach.subject = subject[:255]
         if body_text:
             outreach.body_text = body_text
 
-        outreach.status = OutreachMessage.Status.SENT
-        outreach.sent_at = timezone.now()
+        default_sender = _get_outreach_ai_config()['default_sender_email']
+        sender_email = (payload.get('sender_email') or outreach.sender_email or default_sender).strip()
+        recipient_email = (
+            payload.get('recipient_email')
+            or outreach.recipient_email
+            or (outreach.contact.email if outreach.contact else '')
+            or outreach.lead.display_email
+            or ''
+        ).strip()
+
+        outreach.sender_email = sender_email
+        outreach.recipient_email = recipient_email
+
+        # Handle save-only button when editing already-sent or saving draft via modal
+        action_mode = (payload.get('action_mode') or '').strip().lower()
+        if action_mode == 'save_draft' and not was_already_sent:
+            outreach.save()
+            if is_ajax:
+                return JsonResponse({'success': True, 'saved_only': True, 'message': 'Draft saved to Outreach Queue.'})
+            messages.success(request, f"Saved draft for {outreach.lead.company_name}.")
+            next_url = payload.get('next') or reverse('growth_os:outreach_queue')
+            return redirect(next_url)
+
+        # Actually dispatch email when approving an unsent EMAIL outreach
+        if outreach.channel == OutreachMessage.Channel.EMAIL and not was_already_sent:
+            try:
+                _dispatch_outreach_email(outreach, sender_email=sender_email, recipient_email=recipient_email)
+                outreach.delivery_error = ''
+            except ValueError as val_err:
+                outreach.delivery_error = str(val_err)
+                outreach.save()
+                if is_ajax:
+                    return JsonResponse({'success': False, 'error': str(val_err)}, status=400)
+                messages.error(request, str(val_err))
+                next_url = payload.get('next') or reverse('growth_os:outreach_queue')
+                return redirect(next_url)
+            except Exception as mail_err:
+                err_msg = f"Email delivery failed: {mail_err}"
+                logger.error("Outreach %s delivery error: %s", outreach.id, mail_err)
+                outreach.delivery_error = str(mail_err)[:500]
+                outreach.save()
+                if is_ajax:
+                    return JsonResponse({'success': False, 'error': err_msg}, status=502)
+                messages.error(request, err_msg)
+                next_url = payload.get('next') or reverse('growth_os:outreach_queue')
+                return redirect(next_url)
+
+        if not was_already_sent:
+            outreach.status = OutreachMessage.Status.SENT
+            outreach.sent_at = timezone.now()
+            outreach.approved_by = request.user
         outreach.save()
 
-        # Advance CRM Opportunity stage if early stage
         lead = outreach.lead
-        opp, _ = CRMOpportunity.objects.get_or_create(lead=lead)
-        early_stages = [
-            CRMOpportunity.Stage.STAGE_1_DISCOVERED,
-            CRMOpportunity.Stage.STAGE_2_QUALIFIED,
-            CRMOpportunity.Stage.STAGE_3_HIRING_SIGNAL,
-            CRMOpportunity.Stage.STAGE_4_CONTACT_IDENTIFIED,
-        ]
-        if opp.stage in early_stages:
-            opp.stage = CRMOpportunity.Stage.STAGE_5_OUTREACH_SENT
-            opp.save(update_fields=['stage', 'updated_at'])
+        if not was_already_sent:
+            opp, _ = CRMOpportunity.objects.get_or_create(lead=lead)
+            early_stages = [
+                CRMOpportunity.Stage.STAGE_1_DISCOVERED,
+                CRMOpportunity.Stage.STAGE_2_QUALIFIED,
+                CRMOpportunity.Stage.STAGE_3_HIRING_SIGNAL,
+                CRMOpportunity.Stage.STAGE_4_CONTACT_IDENTIFIED,
+            ]
+            if opp.stage in early_stages:
+                opp.stage = CRMOpportunity.Stage.STAGE_5_OUTREACH_SENT
+                opp.save(update_fields=['stage', 'updated_at'])
 
-        # Log CRM Activity
-        recipient = outreach.contact.full_name if outreach.contact else lead.company_name
-        CRMActivity.objects.create(
-            lead=lead,
-            activity_type=CRMActivity.ActivityType.EMAIL_SENT,
-            performed_by=request.user,
-            summary=f"Step {outreach.sequence_step} Outreach Approved & Dispatched",
-            details=f"Channel: {outreach.get_channel_display()}\nRecipient: {recipient}\nSubject: {outreach.subject}\n\nContent:\n{outreach.body_text[:400]}..."
-        )
+            recipient_label = outreach.contact.full_name if outreach.contact else lead.company_name
+            CRMActivity.objects.create(
+                lead=lead,
+                activity_type=CRMActivity.ActivityType.EMAIL_SENT,
+                performed_by=request.user,
+                summary=f"Step {outreach.sequence_step} Outreach Approved & Sent",
+                details=(
+                    f"Channel: {outreach.get_channel_display()}\n"
+                    f"From: {outreach.sender_email}\n"
+                    f"To: {outreach.recipient_email or recipient_label}\n"
+                    f"Subject: {outreach.subject}\n\n"
+                    f"Content:\n{outreach.body_text[:400]}"
+                )
+            )
+            success_msg = (
+                f"Outreach email sent to {outreach.recipient_email} from {outreach.sender_email}."
+                if outreach.channel == OutreachMessage.Channel.EMAIL
+                else f"LinkedIn outreach for {lead.company_name} approved and marked as sent."
+            )
+        else:
+            success_msg = f"Updated outreach message for {lead.company_name}."
 
-        messages.success(request, f"Outreach message to {lead.company_name} approved and recorded as sent.")
-        next_url = request.POST.get('next') or reverse('growth_os:outreach_queue')
+        if is_ajax:
+            return JsonResponse({
+                'success': True,
+                'outreach_id': str(outreach.id),
+                'status': outreach.status,
+                'sender_email': outreach.sender_email,
+                'recipient_email': outreach.recipient_email,
+                'message': success_msg,
+            })
+
+        messages.success(request, success_msg)
+        next_url = payload.get('next') or reverse('growth_os:outreach_queue')
         return redirect(next_url)
 
 
@@ -2146,11 +2437,21 @@ class OutreachRejectView(StaffRequiredMixin, View):
     """
     def post(self, request, pk):
         outreach = get_object_or_404(OutreachMessage, id=pk)
+        payload = _extract_post_data(request)
+        is_ajax = _is_ajax_request(request)
+
         outreach.status = OutreachMessage.Status.REJECTED
         outreach.save(update_fields=['status'])
 
+        if is_ajax:
+            return JsonResponse({
+                'success': True,
+                'outreach_id': str(outreach.id),
+                'message': f"Draft pitch for {outreach.lead.company_name} rejected.",
+            })
+
         messages.info(request, f"Draft pitch for {outreach.lead.company_name} rejected.")
-        next_url = request.POST.get('next') or reverse('growth_os:outreach_queue')
+        next_url = payload.get('next') or reverse('growth_os:outreach_queue')
         return redirect(next_url)
 
 
@@ -2195,7 +2496,8 @@ class PublicCandidateShortlistView(DetailView):
     Employer-facing, high-conversion candidate showcase dossier.
     Publicly accessible via secure UUID link without authentication so prospective
     employers clicking outreach links can inspect pre-screened talent immediately.
-    Candidate personally identifiable information (PII) is anonymized.
+    Strictly displays only candidates matching the employer's open roles/skills
+    (or staff-curated shortlisted picks when selected), with PII anonymized.
     """
     model = EmployerLead
     template_name = 'growth_os/shortlist_public.html'
@@ -2205,24 +2507,55 @@ class PublicCandidateShortlistView(DetailView):
         context = super().get_context_data(**kwargs)
         lead = self.object
 
-        # Retrieve matched candidates (generate if not yet present)
-        matches = list(
-            TalentReverseMatch.objects.filter(lead=lead)
-            .select_related('candidate', 'candidate__user')
-            .order_by('-is_shortlisted', '-match_score')
+        active_vacancies = list(
+            lead.vacancies.filter(is_active=True).order_by('-is_persistent', '-days_open', '-created_at')
         )
 
-        if not matches:
+        # Generate matches if none exist yet
+        if not TalentReverseMatch.objects.filter(lead=lead).exists():
             compute_lead_reverse_matches(lead)
-            matches = list(
-                TalentReverseMatch.objects.filter(lead=lead)
-                .select_related('candidate', 'candidate__user')
-                .order_by('-is_shortlisted', '-match_score')
+
+        base_qs = (
+            TalentReverseMatch.objects.filter(
+                lead=lead,
+                candidate__user__is_active=True,
+                match_score__gte=Decimal('50.00'),
             )
+            .exclude(candidate__availability_status=CandidateProfile.Availability.NOT_LOOKING)
+            .select_related('candidate', 'candidate__user', 'vacancy')
+            .prefetch_related('candidate__skills__skill', 'candidate__certifications')
+        )
+
+        if active_vacancies:
+            base_qs = base_qs.filter(Q(vacancy__in=active_vacancies) | Q(vacancy__isnull=True))
+
+        # Optional vacancy role filter from query param
+        selected_vacancy_id = (self.request.GET.get('vacancy') or '').strip()
+        if selected_vacancy_id:
+            base_qs = base_qs.filter(vacancy_id=selected_vacancy_id)
+
+        # Exclude stale pre-fix rows whose matched_skills are solely generic stopwords (e.g. 'Role', 'Operational')
+        from apps.growth_os.services.matcher import GENERIC_STOPWORDS
+        all_candidates = []
+        for tm in base_qs.order_by('-is_shortlisted', '-match_score'):
+            skills = [str(s).strip().lower() for s in (tm.matched_skills or []) if str(s).strip()]
+            if skills and all(s in GENERIC_STOPWORDS for s in skills):
+                continue
+            all_candidates.append(tm)
+
+        curated_shortlist = [tm for tm in all_candidates if tm.is_shortlisted]
+        if curated_shortlist:
+            matches = curated_shortlist
+            is_curated_shortlist = True
+        else:
+            matches = all_candidates[:10]
+            is_curated_shortlist = False
 
         context['matches'] = matches
+        context['is_curated_shortlist'] = is_curated_shortlist
+        context['selected_vacancy_id'] = selected_vacancy_id
         context['inquiry_form'] = PublicShortlistInquiryForm()
-        context['active_vacancies'] = lead.vacancies.filter(is_active=True).order_by('-created_at')[:5]
+        context['active_vacancies'] = active_vacancies[:6]
         return context
 
 
@@ -2719,6 +3052,7 @@ class PipelineKanbanView(StaffRequiredMixin, TemplateView):
                 'location': loc_display,
                 'website': lead.website or f"https://{lead.domain}",
                 'domain': lead.domain,
+                'display_email': lead.display_email,
                 'summary': (lead.notes.strip()[:260] if lead.notes else summary_fallback),
                 'notes': lead.notes or '',
                 'hiring_intent_score': lead.hiring_intent_score,
@@ -2778,9 +3112,14 @@ class PipelineKanbanView(StaffRequiredMixin, TemplateView):
                 'has_details': True,
             })
 
+        ai_cfg = _get_outreach_ai_config()
         ctx['selected_opp'] = default_opp
         ctx['opps_payload'] = opps_payload
         ctx['global_activities'] = global_activities
+        ctx['default_sender_email'] = ai_cfg['default_sender_email']
+        ctx['openrouter_configured'] = ai_cfg['openrouter_configured']
+        ctx['openrouter_model'] = ai_cfg['openrouter_model']
+        ctx['openrouter_admin_url'] = ai_cfg['openrouter_admin_url']
 
         # 3. Live Upcoming Tasks List
         today = timezone.localdate()

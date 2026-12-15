@@ -31,6 +31,7 @@ urlpatterns = [
     # Phase 3: AI Outreach Generation, Review Queue, and Public Shortlist
     path('outreach/', views.OutreachQueueView.as_view(), name='outreach_queue'),
     path('leads/<uuid:lead_id>/outreach/generate/', views.OutreachGenerateView.as_view(), name='outreach_generate'),
+    path('outreach/<uuid:pk>/save/', views.OutreachSaveDraftView.as_view(), name='outreach_save_draft'),
     path('outreach/<uuid:pk>/approve/', views.OutreachApproveSendView.as_view(), name='outreach_approve'),
     path('outreach/<uuid:pk>/reject/', views.OutreachRejectView.as_view(), name='outreach_reject'),
     path('outreach/<uuid:pk>/reply/', views.OutreachRecordReplyView.as_view(), name='outreach_reply'),

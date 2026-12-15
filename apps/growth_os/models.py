@@ -184,6 +184,18 @@ class EmployerLead(models.Model):
         return self.vacancies.filter(is_active=True).count()
 
     @property
+    def has_persistent_vacancies(self):
+        return self.vacancies.filter(is_active=True, is_persistent=True).exists()
+
+    @property
+    def shortlisted_matches_count(self):
+        return (
+            self.talent_matches.filter(is_shortlisted=True, match_score__gte=Decimal('45.00'))
+            .exclude(candidate__availability_status=CandidateProfile.Availability.NOT_LOOKING)
+            .count()
+        )
+
+    @property
     def display_phone(self):
         if self.phone:
             return self.phone
@@ -431,8 +443,19 @@ class OutreachMessage(models.Model):
     contact = models.ForeignKey(LeadContact, on_delete=models.SET_NULL, null=True, blank=True, related_name='outreaches')
     channel = models.CharField(max_length=20, choices=Channel.choices, default=Channel.EMAIL)
     sequence_step = models.PositiveIntegerField(default=1, help_text="Cadence sequence step: 1=Initial Pitch, 2=Follow-Up, 3=Final Touch")
+    sender_email = models.EmailField(
+        default='support@kodafriq.com',
+        blank=True,
+        help_text="Sender / Reply-To email address confirmed for outreach dispatch"
+    )
+    recipient_email = models.EmailField(
+        blank=True,
+        help_text="Target recipient email address confirmed before sending"
+    )
     subject = models.CharField(max_length=255)
     body_text = models.TextField()
+    ai_model_used = models.CharField(max_length=120, blank=True, help_text="OpenRouter or fallback model identifier used to draft this pitch")
+    delivery_error = models.TextField(blank=True, help_text="Latest SMTP or email dispatch error if sending failed")
 
     status = models.CharField(
         max_length=30,
@@ -605,5 +628,93 @@ class GrowthAutomationLog(models.Model):
 
     def __str__(self):
         return f"[{self.get_task_type_display()}] {self.summary} ({self.executed_at.strftime('%Y-%m-%d %H:%M')})"
+
+
+class GrowthOSAIConfig(models.Model):
+    """
+    Control Panel (Django Admin) configuration for GrowthOS AI Outreach Generation
+    via OpenRouter, allowing administrators to set API keys, free/paid models, and
+    default outreach sender settings without editing .env files.
+    """
+    openrouter_enabled = models.BooleanField(
+        default=True,
+        verbose_name="Enable OpenRouter AI",
+        help_text="When enabled with a valid API key, outreach pitches are generated via OpenRouter AI."
+    )
+    openrouter_api_key = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        verbose_name="OpenRouter API Key",
+        help_text="Paste your OpenRouter API key (e.g. sk-or-v1-...) from https://openrouter.ai/keys"
+    )
+    openrouter_model = models.CharField(
+        max_length=150,
+        default='openrouter/free',
+        verbose_name="OpenRouter Model",
+        help_text="Default: openrouter/free (OpenRouter zero-cost free models router). You can also enter a specific model slug e.g. meta-llama/llama-3.3-70b-instruct:free."
+    )
+    openrouter_base_url = models.URLField(
+        default='https://openrouter.ai/api/v1/chat/completions',
+        verbose_name="OpenRouter Chat Completions Endpoint"
+    )
+    default_sender_email = models.EmailField(
+        default='support@kodafriq.com',
+        verbose_name="Default Outreach Sender Email",
+        help_text="Auto-filled as the Sender Email when drafting and confirming outreach emails."
+    )
+    site_url = models.URLField(
+        default='https://kodafriq.com',
+        blank=True,
+        verbose_name="HTTP-Referer Site URL"
+    )
+    app_name = models.CharField(
+        max_length=100,
+        default='Kodafriq GrowthOS',
+        blank=True,
+        verbose_name="X-Title App Name"
+    )
+    is_active = models.BooleanField(
+        default=True,
+        verbose_name="Active Configuration",
+        help_text="Only one configuration record can be active at a time."
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "OpenRouter AI Configuration"
+        verbose_name_plural = "OpenRouter AI Configurations"
+
+    def save(self, *args, **kwargs):
+        if self.is_active:
+            GrowthOSAIConfig.objects.filter(is_active=True).exclude(pk=self.pk).update(is_active=False)
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def get_active(cls):
+        cfg = cls.objects.filter(is_active=True).first()
+        if not cfg:
+            cfg = cls.objects.create(
+                openrouter_enabled=True,
+                openrouter_model='openrouter/free',
+                default_sender_email='support@kodafriq.com',
+                is_active=True,
+            )
+        return cfg
+
+    def get_api_key(self) -> str:
+        if not self.openrouter_enabled:
+            return ''
+        return (self.openrouter_api_key or '').strip()
+
+    def is_configured(self) -> bool:
+        return bool(self.get_api_key())
+
+    def __str__(self):
+        status = "Active" if self.is_active else "Inactive"
+        ready = "Configured" if self.is_configured() else "API Key Missing"
+        return f"OpenRouter AI ({self.openrouter_model}) [{ready}] ({status})"
+
 
 

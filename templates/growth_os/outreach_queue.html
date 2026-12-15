@@ -16,8 +16,7 @@
                     <div
                         style="font-size: 0.78rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">
                         Pending Review</div>
-                    <div style="font-size: 1.7rem; font-weight: 800; color: #091e42; margin-top: 4px;">{{ pending_count
-                        }}</div>
+                    <div style="font-size: 1.7rem; font-weight: 800; color: #091e42; margin-top: 4px;">{{ pending_count }}</div>
                 </div>
                 <div
                     style="width: 42px; height: 42px; border-radius: 10px; background: #fffbeb; color: #f59e0b; display: flex; align-items: center; justify-content: center;">
@@ -59,8 +58,7 @@
                     <div
                         style="font-size: 0.78rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">
                         Replies Recorded</div>
-                    <div style="font-size: 1.7rem; font-weight: 800; color: #091e42; margin-top: 4px;">{{ replied_count
-                        }}</div>
+                    <div style="font-size: 1.7rem; font-weight: 800; color: #091e42; margin-top: 4px;">{{ replied_count }}</div>
                 </div>
                 <div
                     style="width: 42px; height: 42px; border-radius: 10px; background: #ecfdf5; color: #10b981; display: flex; align-items: center; justify-content: center;">
@@ -152,12 +150,23 @@
 
 <!-- Outreach Messages List -->
 <div class="gos-card">
-    <div class="gos-card-header">
+    <div class="gos-card-header" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
         <h2 class="gos-card-title">
             <i data-feather="inbox" style="width: 18px; height: 18px; color: #006fe6;"></i>
             Outreach Review List
         </h2>
-        <span style="font-size: 0.8rem; color: #64748b;">Showing {{ outreaches|length }} messages</span>
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            {% if openrouter_configured %}
+            <a href="{{ openrouter_admin_url }}" style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; font-size: 0.75rem; font-weight: 700; text-decoration: none;">
+                OpenRouter AI Ready ({{ openrouter_model }}) &middot; Control Panel
+            </a>
+            {% else %}
+            <a href="{{ openrouter_admin_url }}" style="display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px; background: #fffbeb; color: #b45309; border: 1px solid #fde68a; font-size: 0.75rem; font-weight: 700; text-decoration: none;">
+                Configure OpenRouter API Key in Control Panel &rarr;
+            </a>
+            {% endif %}
+            <span style="font-size: 0.8rem; color: #64748b;">Showing {{ outreaches|length }} messages</span>
+        </div>
     </div>
 
     {% if outreaches %}
@@ -215,7 +224,7 @@
                         {% elif msg.status == 'REPLIED' %}
                         <span
                             style="font-size: 0.72rem; padding: 2px 8px; border-radius: 9999px; background: #ecfdf5; color: #059669; font-weight: 800;">
-                            Replied ({{ msg.replied_at|date:"M d, H:i" }})
+                            Replied ({{ msg.sent_at|default:msg.created_at|date:"M d, H:i" }})
                         </span>
                         {% else %}
                         <span
@@ -225,16 +234,22 @@
                         {% endif %}
                     </div>
 
-                    <div style="font-size: 0.82rem; color: #64748b; margin-top: 4px;">
+                    <div style="font-size: 0.82rem; color: #64748b; margin-top: 4px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
                         {% if msg.contact %}
-                        Recipient: <strong style="color: #091e42;">{{ msg.contact.full_name }}</strong> ({{
-                        msg.contact.job_title|default:"Lead Contact" }}) &bull; {{ msg.contact.email|default:"No email"
-                        }}
+                        <span>Recipient: <strong style="color: #091e42;">{{ msg.contact.full_name }}</strong> ({{ msg.contact.job_title|default:"Lead Contact" }}) &bull; To: <strong style="color: #006fe6;">{{ msg.recipient_email|default:msg.contact.email|default:msg.lead.display_email|default:"No email" }}</strong></span>
                         {% else %}
-                        Recipient: <span style="font-style: italic;">General Company Outreach</span>
+                        <span>Recipient: <span style="font-style: italic;">General Company Outreach</span> &bull; To: <strong style="color: #006fe6;">{{ msg.recipient_email|default:msg.lead.display_email|default:"No email" }}</strong></span>
                         {% endif %}
-                        &bull; Created {{ msg.created_at|timesince }} ago
+                        {% if msg.channel == 'EMAIL' %}
+                        <span>&bull; From: <strong style="color: #091e42;">{{ msg.sender_email|default:default_sender_email }}</strong></span>
+                        {% endif %}
+                        <span>&bull; Created {{ msg.created_at|timesince }} ago</span>
                     </div>
+                    {% if msg.delivery_error %}
+                    <div style="margin-top: 6px; font-size: 0.76rem; color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; padding: 5px 10px;">
+                        <strong>Delivery notice:</strong> {{ msg.delivery_error }}
+                    </div>
+                    {% endif %}
                 </div>
 
                 <!-- Action Controls -->
@@ -297,8 +312,7 @@
                             <h3 style="font-size: 1.15rem; font-weight: 800; color: #091e42; margin: 0;">Review Outreach
                                 Copy</h3>
                             <div style="font-size: 0.8rem; color: #64748b; margin-top: 3px;">
-                                Pitch for <strong>{{ msg.lead.company_name }}</strong> &bull; Step {{ msg.sequence_step
-                                }} ({{ msg.get_channel_display }})
+                                Pitch for <strong>{{ msg.lead.company_name }}</strong> &bull; Step {{ msg.sequence_step }} ({{ msg.get_channel_display }}){% if msg.ai_model_used %} &bull; <span style="color: #7c3aed; font-weight: 600;">{{ msg.ai_model_used }}</span>{% endif %}
                             </div>
                         </div>
                         <button type="button" onclick="closeReviewModal('{{ msg.id }}')"
@@ -310,6 +324,21 @@
                         <input type="hidden" name="next" value="{{ request.get_full_path }}">
 
                         {% if msg.channel == 'EMAIL' %}
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px;">
+                            <div>
+                                <label style="display: block; font-size: 0.8rem; font-weight: 700; color: #091e42; margin-bottom: 5px;">Sender Email (From)</label>
+                                <input type="email" name="sender_email" value="{{ msg.sender_email|default:default_sender_email }}" required
+                                    placeholder="support@kodafriq.com"
+                                    style="width: 100%; padding: 9px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.88rem; color: #091e42; box-sizing: border-box;">
+                            </div>
+                            <div>
+                                <label style="display: block; font-size: 0.8rem; font-weight: 700; color: #091e42; margin-bottom: 5px;">Recipient Email (To)</label>
+                                <input type="email" name="recipient_email" value="{{ msg.recipient_email|default:msg.contact.email|default:msg.lead.display_email }}"
+                                    placeholder="hiring@company.com"
+                                    style="width: 100%; padding: 9px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.88rem; color: #091e42; box-sizing: border-box;">
+                            </div>
+                        </div>
+
                         <div style="margin-bottom: 16px;">
                             <label
                                 style="display: block; font-size: 0.82rem; font-weight: 700; color: #091e42; margin-bottom: 6px;">Email
@@ -322,12 +351,11 @@
                         <div style="margin-bottom: 20px;">
                             <label
                                 style="display: block; font-size: 0.82rem; font-weight: 700; color: #091e42; margin-bottom: 6px;">Message
-                                Copy (Markdown / Text)</label>
+                                Copy (Editable)</label>
                             <textarea name="body_text" rows="12"
-                                style="width: 100%; padding: 12px 14px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.88rem; color: #091e42; line-height: 1.5; font-family: monospace; box-sizing: border-box;">{{ msg.body_text }}</textarea>
+                                style="width: 100%; padding: 12px 14px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.88rem; color: #091e42; line-height: 1.5; font-family: inherit; box-sizing: border-box;">{{ msg.body_text }}</textarea>
                             <div style="font-size: 0.75rem; color: #64748b; margin-top: 4px;">
-                                You can refine candidate highlights, customize tone, or tailor questions before marking
-                                as sent.
+                                Confirm sender &amp; recipient email addresses and edit subject or message body before approving to send.
                             </div>
                         </div>
 
@@ -336,17 +364,21 @@
                             <button type="button" onclick="closeReviewModal('{{ msg.id }}')"
                                 class="gos-btn-secondary">Cancel</button>
 
-                            <div style="display: flex; align-items: center; gap: 8px;">
+                            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                                 {% if msg.status == 'DRAFT_PENDING_APPROVAL' %}
                                 <button type="submit" formaction="{% url 'growth_os:outreach_reject' msg.id %}"
                                     class="gos-btn-secondary" style="color: #dc2626 !important; border-color: #fca5a5;">
                                     <i data-feather="x-circle" style="width: 14px; height: 14px;"></i> Reject
                                 </button>
+                                <button type="submit" formaction="{% url 'growth_os:outreach_save_draft' msg.id %}"
+                                    class="gos-btn-secondary">
+                                    Save Draft
+                                </button>
                                 {% endif %}
 
                                 <button type="submit" class="gos-btn-primary" style="background: #10b981;">
-                                    <i data-feather="check" style="width: 15px; height: 15px;"></i>
-                                    {% if msg.status == 'SENT' %}Save Changes{% else %}Approve & Mark Sent{% endif %}
+                                    <i data-feather="send" style="width: 15px; height: 15px;"></i>
+                                    {% if msg.status == 'SENT' %}Save Changes{% elif msg.channel == 'EMAIL' %}Approve &amp; Send Email{% else %}Approve &amp; Mark Sent{% endif %}
                                 </button>
                             </div>
                         </div>
@@ -367,8 +399,7 @@
             &laquo; Previous
         </a>
         {% endif %}
-        <span style="font-size: 0.82rem; color: #64748b; font-weight: 600;">Page {{ page_obj.number }} of {{
-            page_obj.paginator.num_pages }}</span>
+        <span style="font-size: 0.82rem; color: #64748b; font-weight: 600;">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
         {% if page_obj.has_next %}
         <a href="?page={{ page_obj.next_page_number }}&status={{ current_status }}{% if current_channel %}&channel={{ current_channel }}{% endif %}{% if search_query %}&q={{ search_query }}{% endif %}"
             class="gos-btn-secondary" style="padding: 6px 12px; font-size: 0.8rem;">
@@ -387,7 +418,7 @@
         <h3 style="font-size: 1.1rem; font-weight: 700; color: #091e42; margin-bottom: 6px;">No messages in this queue
         </h3>
         <p style="font-size: 0.85rem; color: #64748b; max-width: 440px; margin: 0 auto 18px;">
-            {% if current_status == 'draft_pending_approval' %}
+            {% if current_status == 'DRAFT_PENDING_APPROVAL' %}
             All AI-generated outreach drafts have been reviewed! To generate new pitches, navigate to any employer lead
             and click "Generate Outreach Pitch".
             {% else %}

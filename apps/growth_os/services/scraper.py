@@ -132,7 +132,7 @@ ROLE_PATTERNS = [
     ),
     (
         HiringSignal.RoleCategory.CUSTOMER_SUPPORT,
-        re.compile(r'\b(?:senior\s+|lead\s+|remote\s+)?(?:customer\s+support|customer\s+success|client\s+operations|call\s+center)\s*(?:representative|agent|specialist|lead)\b', re.IGNORECASE)
+        re.compile(r'\b(?:(?:head|director|vp)\s+of\s+)?(?:senior\s+|lead\s+|remote\s+)?(?:customer\s+support|customer\s+success|client\s+operations|call\s+center)(?:\s+(?:representative|agent|specialist|lead|manager|director|coordinator))?\b', re.IGNORECASE)
     ),
 ]
 

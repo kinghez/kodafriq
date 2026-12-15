@@ -532,19 +532,33 @@
         {% endif %}
 
         <!-- Candidates Grid Header -->
-        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 24px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 18px;">
             <div>
                 <h2 style="font-size: 1.35rem; font-weight: 800; color: #091e42; margin: 0;">
-                    Matched Candidate Dossiers ({{ matches|length }})
+                    {% if is_curated_shortlist %}Shortlisted{% else %}Matched{% endif %} Candidate Dossiers ({{ matches|length }})
                 </h2>
                 <p style="font-size: 0.85rem; color: #64748b; margin-top: 4px;">
-                    Candidates are anonymized to protect privacy. Full verified credentials and background dossiers are shared upon interview booking.
+                    Filtered specifically to candidates matching {{ lead.company_name }}'s role &amp; skill requirements. Identities are anonymized until interview booking.
                 </p>
             </div>
             <a href="#request-section" style="font-size: 0.85rem; font-weight: 700; color: var(--primary); text-decoration: none; display: inline-flex; align-items: center; gap: 4px;">
                 Request All Dossiers <i data-feather="arrow-right" style="width: 14px; height: 14px;"></i>
             </a>
         </div>
+
+        {% if active_vacancies %}
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 22px;">
+            <span style="font-size: 0.78rem; font-weight: 700; color: #475569;">Filter by Open Role:</span>
+            <a href="?" style="font-size: 0.78rem; font-weight: 700; padding: 5px 12px; border-radius: 9999px; text-decoration: none; {% if not selected_vacancy_id %}background: #006fe6; color: #ffffff;{% else %}background: #ffffff; color: #475569; border: 1px solid #cbd5e1;{% endif %}">
+                All Matching Roles
+            </a>
+            {% for vac in active_vacancies %}
+            <a href="?vacancy={{ vac.id }}" style="font-size: 0.78rem; font-weight: 700; padding: 5px 12px; border-radius: 9999px; text-decoration: none; {% if selected_vacancy_id == vac.id|stringformat:'s' %}background: #006fe6; color: #ffffff;{% else %}background: #ffffff; color: #475569; border: 1px solid #cbd5e1;{% endif %}">
+                {{ vac.job_title }}
+            </a>
+            {% endfor %}
+        </div>
+        {% endif %}
 
         <!-- Candidate Cards Grid -->
         <div class="candidates-grid">
@@ -565,8 +579,15 @@
                     <!-- Anonymized ID & Headline -->
                     <div class="candidate-alias">Candidate #KF-{{ tm.id|stringformat:".4s"|upper }}</div>
                     <div class="candidate-headline">
-                        {{ tm.candidate.headline|default:"Certified Specialist" }}
+                        {{ tm.candidate.headline|default:"Pre-Vetted Specialist" }}
                     </div>
+                    {% if tm.vacancy %}
+                    <div style="margin-bottom: 10px;">
+                        <span style="display: inline-flex; align-items: center; gap: 5px; font-size: 0.74rem; font-weight: 700; padding: 3px 9px; border-radius: 6px; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;">
+                            Matched Role: {{ tm.vacancy.job_title }}
+                        </span>
+                    </div>
+                    {% endif %}
 
                     <!-- Meta Badges -->
                     <div class="meta-badges-row">
@@ -584,14 +605,20 @@
 
                     <!-- Skills Pills -->
                     <div class="skills-section">
-                        <div class="skills-title">Core Competencies & Tooling</div>
+                        <div class="skills-title">Core Competencies &amp; Tooling</div>
                         <div class="skills-list">
-                            {% for skill in tm.matched_skills %}
-                            <span class="skill-tag">{{ skill }}</span>
-                            {% empty %}
-                            <span class="skill-tag">Full Clinical & Coding Stack</span>
-                            <span class="skill-tag">HIPAA Compliant</span>
-                            {% endfor %}
+                            {% if tm.matched_skills %}
+                                {% for skill in tm.matched_skills %}
+                                <span class="skill-tag">{{ skill }}</span>
+                                {% endfor %}
+                            {% else %}
+                                {% for cs in tm.candidate.skills.all|slice:":4" %}
+                                <span class="skill-tag">{{ cs.skill.name }}</span>
+                                {% empty %}
+                                <span class="skill-tag">{{ lead.get_industry_vertical_display }}</span>
+                                <span class="skill-tag">Assessment Verified</span>
+                                {% endfor %}
+                            {% endif %}
                         </div>
                     </div>
 

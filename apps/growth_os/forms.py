@@ -119,8 +119,10 @@ class CRMOpportunityForm(StyledModelForm):
 class OutreachMessageForm(StyledModelForm):
     class Meta:
         model = OutreachMessage
-        fields = ['channel', 'sequence_step', 'subject', 'body_text', 'status', 'contact']
+        fields = ['channel', 'sequence_step', 'sender_email', 'recipient_email', 'subject', 'body_text', 'status', 'contact']
         widgets = {
+            'sender_email': forms.EmailInput(attrs={'placeholder': 'support@kodafriq.com'}),
+            'recipient_email': forms.EmailInput(attrs={'placeholder': 'hiring@company.com'}),
             'subject': forms.TextInput(attrs={'placeholder': 'Subject line...'}),
             'body_text': forms.Textarea(attrs={'rows': 10, 'placeholder': 'Personalized outreach message copy...'}),
         }
@@ -148,6 +150,30 @@ class OutreachGenerateForm(forms.Form):
     contact_id = forms.UUIDField(
         required=False,
         widget=forms.HiddenInput()
+    )
+    recipient_email = forms.EmailField(
+        required=False,
+        widget=forms.EmailInput(attrs={
+            'placeholder': 'hiring@company.com',
+            'style': 'width: 100%; padding: 10px 14px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.9rem; color: #091e42; background: #ffffff; outline: none; box-sizing: border-box;'
+        })
+    )
+    sender_email = forms.EmailField(
+        required=False,
+        initial='support@kodafriq.com',
+        widget=forms.EmailInput(attrs={
+            'placeholder': 'support@kodafriq.com',
+            'style': 'width: 100%; padding: 10px 14px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.9rem; color: #091e42; background: #ffffff; outline: none; box-sizing: border-box;'
+        })
+    )
+    custom_instructions = forms.CharField(
+        required=False,
+        max_length=500,
+        widget=forms.Textarea(attrs={
+            'rows': 2,
+            'placeholder': 'Optional: specific angle, rate note, or priority vacancy to emphasize...',
+            'style': 'width: 100%; padding: 10px 14px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.9rem; color: #091e42; background: #ffffff; outline: none; box-sizing: border-box; font-family: inherit;'
+        })
     )
 
 

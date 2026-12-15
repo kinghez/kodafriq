@@ -197,6 +197,7 @@ else:
 EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
 DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'Kodafriq Platform <notifications@kodafriq.com>')
+OUTREACH_DEFAULT_SENDER_EMAIL = 'support@kodafriq.com'
 PLATFORM_URL = os.environ.get('PLATFORM_URL', 'https://kodafriq.com')
 
 # 3-Hour Session Inactivity & Security Policy

@@ -15,7 +15,7 @@ from apps.contracts.models import Contract
 from apps.growth_os.models import (
     EmployerLead, LeadContact, HiringSignal, TalentReverseMatch,
     CRMOpportunity, CRMActivity, OutreachMessage, GrowthAutomationLog,
-    normalize_company_domain
+    GrowthOSAIConfig, normalize_company_domain
 )
 from apps.growth_os.services.matcher import compute_lead_reverse_matches
 from apps.growth_os.services.intent import calculate_lead_intent_score
@@ -147,16 +147,13 @@ class GrowthOSModelTests(TestCase):
             last_name='Mensah',
             role=User.Role.CANDIDATE
         )
-        cand_profile, _ = CandidateProfile.objects.get_or_create(
-            user=cand_user,
-            defaults={
-                'headline': 'Certified Inpatient Medical Coder | CCS, CPC',
-                'is_verified': True,
-                'is_employer_ready': True,
-                'years_of_experience': 4,
-                'availability_status': CandidateProfile.Availability.IMMEDIATE
-            }
-        )
+        cand_profile, _ = CandidateProfile.objects.get_or_create(user=cand_user)
+        cand_profile.headline = 'Certified Inpatient Medical Coder | CCS, CPC'
+        cand_profile.is_verified = True
+        cand_profile.is_employer_ready = True
+        cand_profile.years_of_experience = 4
+        cand_profile.availability_status = CandidateProfile.Availability.IMMEDIATE
+        cand_profile.save()
 
         fit_score = compute_lead_reverse_matches(lead)
         lead.refresh_from_db()
@@ -1681,6 +1678,353 @@ class GrowthOSMobileResponsiveTemplateTests(TestCase):
         shortlist_html = self.client.get(reverse('growth_os:public_shortlist', args=[self.lead.id])).content.decode('utf-8')
         self.assertIn('inquiry-form-grid-2', shortlist_html)
         self.assertNotIn('minmax(350px, 1fr)', shortlist_html)
+
+
+class GrowthOSMatchingOpenRouterAndTemplateFixTests(TestCase):
+    """
+    Verifies:
+    - Domain-strict reverse matching prevents medical coders/data analysts from matching software/support vacancies
+    - Public shortlist strictly shows role-matched/shortlisted talent and supports vacancy filtering
+    - No unrendered {{ ... }} curly braces on Outreach Queue or Lead Detail pages
+    - OpenRouter free-model AI outreach generation, AJAX on-screen preview, editable sender/recipient emails, and actual email dispatch
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.staff_user = User.objects.create_user(
+            username='staff_openrouter',
+            email='staff_or@kodafriq.com',
+            password='Password123!',
+            role=User.Role.STAFF,
+        )
+        self.client.login(username='staff_openrouter', password='Password123!')
+
+        # Candidate 1: Medical Coder & Billing Specialist (should NOT match EdgeTier software/support)
+        u_med = User.objects.create_user(
+            username='cand_med_ewa',
+            email='sarah.ewa@kodafriq.com',
+            first_name='Sarah',
+            last_name='Ewa',
+            password='Password123!',
+            role=User.Role.CANDIDATE,
+        )
+        self.med_cand, _ = CandidateProfile.objects.get_or_create(user=u_med)
+        self.med_cand.headline = 'Medical Coder & Billing Specialist | ICD-10, CPT, HCPCS | AR & Payment Posting'
+        self.med_cand.bio = 'Experienced in operational healthcare workflows and billing role duties.'
+        self.med_cand.is_verified = True
+        self.med_cand.is_employer_ready = True
+        self.med_cand.kodafriq_verified_score = Decimal('91.00')
+        self.med_cand.availability_status = CandidateProfile.Availability.IMMEDIATE
+        self.med_cand.years_of_experience = 4
+        self.med_cand.save()
+
+        # Candidate 2: Data Analyst (should NOT match Backend Developer / Customer Success via "Operational")
+        u_data = User.objects.create_user(
+            username='cand_data_bess',
+            email='bess@kodafriq.com',
+            first_name='Nensokmwa',
+            last_name='Bess',
+            password='Password123!',
+            role=User.Role.CANDIDATE,
+        )
+        self.data_cand, _ = CandidateProfile.objects.get_or_create(user=u_data)
+        self.data_cand.headline = 'Data analyst professional'
+        self.data_cand.bio = 'Operational reporting with Power BI and Excel.'
+        self.data_cand.is_verified = True
+        self.data_cand.is_employer_ready = True
+        self.data_cand.kodafriq_verified_score = Decimal('90.00')
+        self.data_cand.availability_status = CandidateProfile.Availability.IMMEDIATE
+        self.data_cand.years_of_experience = 4
+        self.data_cand.save()
+
+        # Lead mimicking EdgeTier screenshot
+        self.lead = EmployerLead.objects.create(
+            company_name='EdgeTier',
+            domain='edgetier.com',
+            website='https://edgetier.com',
+            contact_email='talent@edgetier.com',
+            phone='+353 1 555 0199',
+            industry_vertical=EmployerLead.IndustryVertical.IT_SOFTWARE_DEV,
+            assigned_staff=self.staff_user,
+        )
+        self.vac_cs = HiringSignal.objects.create(
+            lead=self.lead,
+            job_title='Head of Customer Success',
+            role_category=HiringSignal.RoleCategory.OTHER,
+            extracted_skills=[],
+            is_active=True,
+        )
+        self.vac_be = HiringSignal.objects.create(
+            lead=self.lead,
+            job_title='Backend Developer',
+            role_category=HiringSignal.RoleCategory.SOFTWARE_ENGINEER,
+            extracted_skills=['Python', 'Django', 'PostgreSQL', 'REST API'],
+            is_active=True,
+        )
+
+    def test_strict_domain_matching_excludes_mismatched_medical_coder_and_matches_backend_dev(self):
+        # 1. With only Medical Coder & Data Analyst in pool -> 0 matches for EdgeTier
+        fit = compute_lead_reverse_matches(self.lead)
+        self.assertEqual(fit, 0)
+        self.assertEqual(TalentReverseMatch.objects.filter(lead=self.lead).count(), 0)
+
+        # 2. Add a genuine Backend Developer candidate
+        u_dev = User.objects.create_user(
+            username='cand_backend_dev',
+            email='dev@kodafriq.com',
+            first_name='Tunde',
+            last_name='Ade',
+            password='Password123!',
+            role=User.Role.CANDIDATE,
+        )
+        dev_cand, _ = CandidateProfile.objects.get_or_create(user=u_dev)
+        dev_cand.headline = 'Senior Backend Developer | Python, Django, PostgreSQL, REST API'
+        dev_cand.is_verified = True
+        dev_cand.is_employer_ready = True
+        dev_cand.kodafriq_verified_score = Decimal('92.00')
+        dev_cand.availability_status = CandidateProfile.Availability.IMMEDIATE
+        dev_cand.years_of_experience = 5
+        dev_cand.save()
+
+        # Add a stale invalid match to confirm cleanup deletes it
+        TalentReverseMatch.objects.create(
+            lead=self.lead,
+            vacancy=self.vac_be,
+            candidate=self.med_cand,
+            match_score=Decimal('91.86'),
+            matched_skills=['Role'],
+        )
+
+        fit_after = compute_lead_reverse_matches(self.lead)
+        self.assertGreaterEqual(fit_after, 65)
+
+        matches = TalentReverseMatch.objects.filter(lead=self.lead)
+        self.assertEqual(matches.count(), 1)
+        self.assertEqual(matches.first().candidate, dev_cand)
+        self.assertEqual(matches.first().vacancy, self.vac_be)
+
+        # Public shortlist shows ONLY Tunde (Backend Developer), never Sarah Ewa or hardcoded healthcare tags
+        shortlist_res = self.client.get(reverse('growth_os:public_shortlist', args=[self.lead.id]))
+        self.assertEqual(shortlist_res.status_code, 200)
+        self.assertContains(shortlist_res, 'Senior Backend Developer')
+        self.assertNotContains(shortlist_res, 'Medical Coder &amp; Billing Specialist')
+        self.assertNotContains(shortlist_res, 'ICD-10')
+        self.assertNotContains(shortlist_res, 'Full Clinical &amp; Coding Stack')
+
+        # Vacancy filter works on public shortlist
+        cs_res = self.client.get(reverse('growth_os:public_shortlist', args=[self.lead.id]) + f'?vacancy={self.vac_cs.id}')
+        self.assertEqual(cs_res.status_code, 200)
+        self.assertNotContains(cs_res, 'Candidate #KF-')
+
+    def test_no_raw_curly_braces_in_lead_detail_or_outreach_queue(self):
+        from apps.growth_os.services.outreach_generator import generate_outreach_pitch
+
+        LeadContact.objects.create(
+            lead=self.lead,
+            full_name='Jane Doe',
+            job_title='VP Engineering',
+            email='jane@edgetier.com',
+            is_primary=True,
+        )
+        generate_outreach_pitch(lead=self.lead, channel='EMAIL', sequence_step=1, use_ai=False)
+
+        detail_html = self.client.get(reverse('growth_os:lead_detail', args=[self.lead.id])).content.decode('utf-8')
+        self.assertIn('+353 1 555 0199', detail_html)
+        self.assertIn('talent@edgetier.com', detail_html)
+        self.assertNotIn('{{ lead.display_phone', detail_html)
+        self.assertNotIn('{{ lead.display_email', detail_html)
+        self.assertNotIn('{{\n', detail_html)
+
+        queue_html = self.client.get(reverse('growth_os:outreach_queue')).content.decode('utf-8')
+        self.assertNotIn('{{ pending_count', queue_html)
+        self.assertNotIn('{{ replied_count', queue_html)
+        self.assertNotIn('{{ msg.contact.', queue_html)
+        self.assertIn('support@kodafriq.com', queue_html)
+        self.assertIn('jane@edgetier.com', queue_html)
+
+    @patch('apps.growth_os.services.outreach_generator.requests.post')
+    def test_openrouter_ai_outreach_ajax_preview_and_real_email_send(self, mock_post):
+        from django.core import mail
+        from django.test import override_settings
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            'model': 'openrouter/free',
+            'choices': [{
+                'message': {
+                    'content': '{"subject": "Backend Developer talent for EdgeTier", "body": "Hi EdgeTier team,\\n\\nI noticed you are hiring a Backend Developer and Head of Customer Success.\\n\\nReview shortlisted talent: https://kodafriq.com/growth-os/shortlist/' + str(self.lead.id) + '/"}'
+                }
+            }]
+        }
+        mock_post.return_value = mock_resp
+
+        GrowthOSAIConfig.objects.create(
+            openrouter_enabled=True,
+            openrouter_api_key='test-openrouter-key',
+            openrouter_model='openrouter/free',
+            default_sender_email='support@kodafriq.com',
+            is_active=True,
+        )
+
+        with override_settings(
+            EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
+        ):
+            gen_res = self.client.post(
+                reverse('growth_os:outreach_generate', args=[self.lead.id]),
+                data={
+                    'channel': 'EMAIL',
+                    'sequence_step': '1',
+                    'recipient_email': 'talent@edgetier.com',
+                    'sender_email': 'support@kodafriq.com',
+                    'custom_instructions': 'Highlight Backend Developer skills.',
+                },
+                HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+            )
+            self.assertEqual(gen_res.status_code, 200)
+            payload = gen_res.json()
+            self.assertTrue(payload['success'])
+            self.assertTrue(payload['used_ai'])
+            self.assertEqual(payload['ai_model_used'], 'openrouter/free')
+            self.assertEqual(payload['sender_email'], 'support@kodafriq.com')
+            self.assertEqual(payload['recipient_email'], 'talent@edgetier.com')
+            self.assertIn('EdgeTier', payload['subject'])
+            self.assertIn('Backend Developer', payload['body_text'])
+
+            # Confirm OpenRouter API was called with free model
+            self.assertTrue(mock_post.called)
+            sent_json = mock_post.call_args.kwargs['json']
+            self.assertEqual(sent_json['model'], 'openrouter/free')
+
+            # Admin edits and saves draft
+            save_res = self.client.post(
+                payload['save_url'],
+                data={
+                    'sender_email': 'support@kodafriq.com',
+                    'recipient_email': 'hiring-edited@edgetier.com',
+                    'subject': 'Edited Subject for EdgeTier',
+                    'body_text': 'Edited custom AI pitch body.',
+                },
+                HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+            )
+            self.assertEqual(save_res.status_code, 200)
+            self.assertTrue(save_res.json()['success'])
+
+            # Admin approves & sends email
+            mail.outbox.clear()
+            approve_res = self.client.post(
+                payload['approve_url'],
+                data={
+                    'sender_email': 'support@kodafriq.com',
+                    'recipient_email': 'hiring-edited@edgetier.com',
+                    'subject': 'Edited Subject for EdgeTier',
+                    'body_text': 'Edited custom AI pitch body.',
+                },
+                HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+            )
+            self.assertEqual(approve_res.status_code, 200)
+            self.assertTrue(approve_res.json()['success'])
+
+            self.assertEqual(len(mail.outbox), 1)
+            sent_mail = mail.outbox[0]
+            self.assertEqual(sent_mail.from_email, 'support@kodafriq.com')
+            self.assertEqual(sent_mail.to, ['hiring-edited@edgetier.com'])
+            self.assertEqual(sent_mail.subject, 'Edited Subject for EdgeTier')
+            self.assertIn('Edited custom AI pitch body.', sent_mail.body)
+
+            msg = OutreachMessage.objects.get(id=payload['outreach_id'])
+            self.assertEqual(msg.status, OutreachMessage.Status.SENT)
+            self.assertEqual(msg.approved_by, self.staff_user)
+            self.assertEqual(msg.sender_email, 'support@kodafriq.com')
+            self.assertEqual(msg.recipient_email, 'hiring-edited@edgetier.com')
+
+    def test_approve_email_requires_valid_recipient(self):
+        lead_no_email = EmployerLead.objects.create(
+            company_name='No Email Corp',
+            domain='noemailcorp.example',
+            assigned_staff=self.staff_user,
+        )
+        msg = OutreachMessage.objects.create(
+            lead=lead_no_email,
+            channel=OutreachMessage.Channel.EMAIL,
+            sequence_step=1,
+            sender_email='support@kodafriq.com',
+            recipient_email='',
+            subject='Test Pitch',
+            body_text='Hello team',
+        )
+        res = self.client.post(
+            reverse('growth_os:outreach_approve', args=[msg.id]),
+            data={'sender_email': 'support@kodafriq.com', 'recipient_email': ''},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertFalse(res.json()['success'])
+        msg.refresh_from_db()
+        self.assertEqual(msg.status, OutreachMessage.Status.DRAFT_PENDING_APPROVAL)
+
+    @patch('apps.growth_os.services.outreach_generator.requests.post')
+    def test_openrouter_control_panel_admin_configuration_and_disabled_fallback(self, mock_post):
+        admin_user = User.objects.create_superuser(
+            username='superadmin_or',
+            email='admin_or@kodafriq.com',
+            password='Password123!',
+        )
+        admin_client = Client()
+        admin_client.force_login(admin_user)
+
+        changelist_url = reverse('admin:growth_os_growthosaiconfig_changelist')
+        add_url = reverse('admin:growth_os_growthosaiconfig_add')
+
+        self.assertEqual(admin_client.get(changelist_url).status_code, 200)
+        self.assertEqual(admin_client.get(add_url).status_code, 200)
+
+        post_res = admin_client.post(
+            add_url,
+            data={
+                'is_active': 'on',
+                'openrouter_enabled': 'on',
+                'openrouter_api_key': 'sk-or-v1-controlpanel-secret-123456',
+                'openrouter_model': 'openrouter/free',
+                'openrouter_base_url': 'https://openrouter.ai/api/v1/chat/completions',
+                'default_sender_email': 'partnerships@kodafriq.com',
+                'site_url': 'https://kodafriq.com',
+                'app_name': 'Kodafriq GrowthOS',
+            },
+        )
+        self.assertEqual(post_res.status_code, 302)
+
+        cfg = GrowthOSAIConfig.get_active()
+        self.assertTrue(cfg.is_configured())
+        self.assertEqual(cfg.get_api_key(), 'sk-or-v1-controlpanel-secret-123456')
+        self.assertEqual(cfg.default_sender_email, 'partnerships@kodafriq.com')
+
+        # Detail & Outreach Queue views immediately reflect Control Panel config & link
+        detail_html = self.client.get(reverse('growth_os:lead_detail', args=[self.lead.id])).content.decode('utf-8')
+        self.assertIn('partnerships@kodafriq.com', detail_html)
+        self.assertIn(changelist_url, detail_html)
+
+        queue_html = self.client.get(reverse('growth_os:outreach_queue')).content.decode('utf-8')
+        self.assertIn('OpenRouter AI Ready (openrouter/free)', queue_html)
+        self.assertIn(changelist_url, queue_html)
+
+        # Disabling OpenRouter in Control Panel uses template fallback without calling requests.post
+        cfg.openrouter_enabled = False
+        cfg.save()
+        mock_post.reset_mock()
+
+        gen_res = self.client.post(
+            reverse('growth_os:outreach_generate', args=[self.lead.id]),
+            data={'channel': 'EMAIL', 'sequence_step': '1'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(gen_res.status_code, 200)
+        payload = gen_res.json()
+        self.assertFalse(payload['used_ai'])
+        self.assertEqual(payload['sender_email'], 'partnerships@kodafriq.com')
+        self.assertIn('Control Panel', payload['ai_error'])
+        self.assertFalse(mock_post.called)
+
 
 
 

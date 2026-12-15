@@ -119,7 +119,7 @@
             </a>
 
             <!-- Generate Outreach Pitch Button -->
-            <button type="button" onclick="document.getElementById('generateOutreachModal').style.display='flex'"
+            <button type="button" onclick="openGenerateOutreachModal()"
                 class="gos-btn-primary" style="background: #7c3aed; padding: 8px 14px; font-size: 0.82rem;"
                 title="Draft AI Outreach Pitch">
                 <i data-feather="zap" style="width: 14px; height: 14px;"></i>
@@ -186,14 +186,13 @@
             </div>
             <div style="display: flex; justify-content: space-between;">
                 <span>Persistent Listing (&gt;30d):</span>
-                <strong style="color: {% if lead.vacancies.filter.exists %}#dc2626{% else %}#64748b{% endif %};">
-                    {% if lead.vacancies.first.is_persistent %}Yes (High urgency){% else %}No{% endif %}
+                <strong style="color: {% if lead.has_persistent_vacancies %}#dc2626{% else %}#64748b{% endif %};">
+                    {% if lead.has_persistent_vacancies %}Yes (High urgency){% else %}No{% endif %}
                 </strong>
             </div>
             <div style="display: flex; justify-content: space-between;">
                 <span>Decision Maker Contact:</span>
-                <strong style="color: #091e42;">{% if contacts.exists %}Identified ({{ contacts.count }}){% else
-                    %}Missing{% endif %}</strong>
+                <strong style="color: #091e42;">{% if contacts.exists %}Identified ({{ contacts.count }}){% else %}Missing{% endif %}</strong>
             </div>
         </div>
     </div>
@@ -225,9 +224,7 @@
             </div>
             <div style="display: flex; justify-content: space-between;">
                 <span>Shortlisted for Pitch:</span>
-                <strong style="color: #006fe6;">
-                    {% with sl_count=lead.talent_matches.filter.count %}{{ sl_count }}{% endwith %} shortlisted
-                </strong>
+                <strong style="color: #006fe6;">{{ lead.shortlisted_matches_count }} shortlisted</strong>
             </div>
             <div style="display: flex; justify-content: space-between;">
                 <span>Primary Alignment:</span>
@@ -435,16 +432,12 @@
             <div
                 style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; font-size: 0.83rem;">
                 <div style="padding: 10px 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
-                    <div style="font-size: 0.72rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Phone
-                        Number</div>
-                    <div style="margin-top: 4px; font-weight: 700; color: #091e42;">{{ lead.display_phone|default:"Not
-                        scraped yet" }}</div>
+                    <div style="font-size: 0.72rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Phone Number</div>
+                    <div style="margin-top: 4px; font-weight: 700; color: #091e42;">{{ lead.display_phone|default:"Not scraped yet" }}</div>
                 </div>
                 <div style="padding: 10px 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
-                    <div style="font-size: 0.72rem; font-weight: 700; color: #64748b; text-transform: uppercase;">
-                        Contact / HR Email</div>
-                    <div style="margin-top: 4px; font-weight: 700; color: #006fe6; word-break: break-word;">{{
-                        lead.display_email|default:"Not scraped yet" }}</div>
+                    <div style="font-size: 0.72rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Contact / HR Email</div>
+                    <div style="margin-top: 4px; font-weight: 700; color: #006fe6; word-break: break-word;">{{ lead.display_email|default:"Not scraped yet" }}</div>
                 </div>
             </div>
 
@@ -583,9 +576,9 @@
                     style="border: 1.5px solid {% if tm.is_shortlisted %}#006fe6{% else %}#e2e8f0{% endif %}; border-radius: 10px; padding: 14px; background: {% if tm.is_shortlisted %}#f8fbff{% else %}#ffffff{% endif %};">
                     <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;">
                         <div style="flex: 1;">
-                            <div style="display: flex; align-items: center; gap: 8px;">
+                            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                                 <strong style="font-size: 0.9rem; color: #091e42;">
-                                    {{ tm.candidate.full_name|default:"Vetted Healthcare Specialist" }}
+                                    {{ tm.candidate.full_name|default:"Vetted Specialist" }}
                                 </strong>
                                 <span class="score-badge score-high" style="font-size: 0.75rem;">
                                     {{ tm.match_score }}% Match
@@ -599,8 +592,13 @@
                             </div>
 
                             <div style="font-size: 0.78rem; color: #475569; margin-top: 3px;">
-                                {{ tm.candidate.headline|default:"Certified Healthcare Operations Specialist" }}
+                                {{ tm.candidate.headline|default:"Pre-Vetted Specialist" }}
                             </div>
+                            {% if tm.vacancy %}
+                            <div style="font-size: 0.72rem; color: #006fe6; font-weight: 700; margin-top: 3px;">
+                                Target Role: {{ tm.vacancy.job_title }}
+                            </div>
+                            {% endif %}
 
                             <!-- Matched skills pills -->
                             {% if tm.matched_skills %}
@@ -661,7 +659,7 @@
                         View All in Queue &rarr;
                     </a>
                     <button type="button"
-                        onclick="document.getElementById('generateOutreachModal').style.display='flex'"
+                        onclick="openGenerateOutreachModal()"
                         class="gos-btn-primary" style="background: #7c3aed; padding: 4px 10px; font-size: 0.75rem;">
                         + New Pitch
                     </button>
@@ -693,25 +691,40 @@
                         </div>
                     </div>
 
+                    {% if msg.channel == 'EMAIL' %}
+                    <div style="font-size: 0.74rem; color: #64748b; margin-bottom: 4px;">
+                        From: <strong style="color: #091e42;">{{ msg.sender_email|default:default_sender_email }}</strong> &bull;
+                        To: <strong style="color: #006fe6;">{{ msg.recipient_email|default:default_recipient_email|default:"Not specified" }}</strong>
+                    </div>
+                    {% endif %}
+
                     <div style="font-size: 0.82rem; font-weight: 700; color: #091e42; margin-bottom: 4px;">
                         {{ msg.subject }}
                     </div>
 
                     <div
-                        style="font-size: 0.78rem; color: #475569; background: #f8fafc; border-radius: 6px; padding: 8px 10px; max-height: 80px; overflow-y: auto; line-height: 1.4; white-space: pre-wrap; font-family: inherit; margin-bottom: 8px;">
-                        {{ msg.body_text }}</div>
+                        style="font-size: 0.78rem; color: #475569; background: #f8fafc; border-radius: 6px; padding: 8px 10px; max-height: 90px; overflow-y: auto; line-height: 1.4; white-space: pre-wrap; font-family: inherit; margin-bottom: 8px;">{{ msg.body_text }}</div>
 
-                    <div style="display: flex; align-items: center; justify-content: flex-end; gap: 8px;">
-                        {% if msg.status == 'DRAFT_PENDING_APPROVAL' %}
-                        <form method="post" action="{% url 'growth_os:outreach_approve' msg.id %}" style="margin: 0;">
-                            {% csrf_token %}
-                            <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                            <button type="submit" class="gos-btn-primary"
-                                style="background: #10b981; padding: 4px 10px; font-size: 0.74rem;">
-                                Approve &amp; Send
-                            </button>
-                        </form>
-                        {% endif %}
+                    <div style="display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
+                        <button type="button"
+                            class="gos-btn-secondary"
+                            style="padding: 4px 10px; font-size: 0.74rem;"
+                            data-outreach-id="{{ msg.id }}"
+                            data-channel="{{ msg.channel }}"
+                            data-sequence-step="{{ msg.sequence_step }}"
+                            data-sender-email="{{ msg.sender_email|default:default_sender_email }}"
+                            data-recipient-email="{{ msg.recipient_email|default:default_recipient_email }}"
+                            data-subject="{{ msg.subject }}"
+                            data-body="{{ msg.body_text }}"
+                            data-model="{{ msg.ai_model_used|default:'AI Draft' }}"
+                            data-status="{{ msg.status }}"
+                            data-approve-url="{% url 'growth_os:outreach_approve' msg.id %}"
+                            data-save-url="{% url 'growth_os:outreach_save_draft' msg.id %}"
+                            data-reject-url="{% url 'growth_os:outreach_reject' msg.id %}"
+                            onclick="openExistingOutreachPreview(this)">
+                            <i data-feather="edit-3" style="width: 12px; height: 12px;"></i>
+                            Review / Edit &amp; Send
+                        </button>
                     </div>
                 </div>
                 {% endfor %}
@@ -719,7 +732,7 @@
             {% else %}
             <div style="text-align: center; padding: 20px; color: #64748b; font-size: 0.8rem;">
                 <p style="margin-bottom: 8px;">No outreach messages generated for this employer yet.</p>
-                <button type="button" onclick="document.getElementById('generateOutreachModal').style.display='flex'"
+                <button type="button" onclick="openGenerateOutreachModal()"
                     class="gos-btn-secondary" style="font-size: 0.78rem;">
                     + Generate Step 1 Pitch
                 </button>
@@ -779,8 +792,7 @@
                             {{ act.summary }}
                         </div>
                         <div style="font-size: 0.72rem; color: #64748b; margin-top: 2px;">
-                            {% if act.performed_by %}{{ act.performed_by.get_full_name|default:act.performed_by.email
-                            }}{% else %}System{% endif %} &bull;
+                            {% if act.performed_by %}{{ act.performed_by.get_full_name|default:act.performed_by.email }}{% else %}System{% endif %} &bull;
                             {{ act.created_at|timesince }} ago
                         </div>
                         {% if act.details %}
@@ -923,77 +935,467 @@
     </div>
 </div>
 
-<!-- Modal: Generate AI Outreach Pitch -->
+<!-- Modal: Generate & Confirm AI Outreach Pitch -->
 <div id="generateOutreachModal"
-    style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(9, 30, 66, 0.5); z-index: 9999; align-items: center; justify-content: center;">
+    style="display: none; position: fixed; inset: 0; background: rgba(9, 30, 66, 0.58); z-index: 9999; align-items: center; justify-content: center; padding: 14px;">
     <div class="gos-modal-panel"
-        style="background: #ffffff; border-radius: 14px; width: 500px; max-width: 95%; padding: 24px; box-shadow: 0 10px 25px rgba(0,0,0,0.15);">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+        style="background: #ffffff; border-radius: 14px; width: 680px; max-width: 96%; max-height: 92vh; overflow-y: auto; padding: 24px; box-shadow: 0 20px 45px rgba(9, 30, 66, 0.25);">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; border-bottom: 1px solid #e2e8f0; padding-bottom: 12px;">
             <div>
-                <h4 style="font-size: 1.1rem; font-weight: 700; color: #091e42; margin: 0;">Generate AI Outreach Pitch
-                </h4>
-                <div style="font-size: 0.78rem; color: #64748b; margin-top: 2px;">Multi-Sector &bull; Personalized to {{
-                    lead.company_name }}</div>
+                <h4 id="outreachModalTitle" style="font-size: 1.15rem; font-weight: 800; color: #091e42; margin: 0;">Generate AI Outreach Pitch</h4>
+                <div style="font-size: 0.78rem; color: #64748b; margin-top: 3px;">
+                    OpenRouter Context-Aware AI &bull; Personalized to <strong>{{ lead.company_name }}</strong>
+                </div>
             </div>
-            <button type="button" onclick="document.getElementById('generateOutreachModal').style.display='none'"
-                style="background: none; border: none; font-size: 1.2rem; cursor: pointer; color: #64748b;">&times;</button>
+            <button type="button" onclick="closeGenerateOutreachModal()"
+                style="background: none; border: none; font-size: 1.4rem; cursor: pointer; color: #64748b;">&times;</button>
         </div>
-        <form method="post" action="{% url 'growth_os:outreach_generate' lead.id %}">
-            {% csrf_token %}
-            <input type="hidden" name="next" value="{{ request.get_full_path }}">
-            <div style="display: flex; flex-direction: column; gap: 14px;">
-                <div>
-                    <label
-                        style="display: block; font-size: 0.78rem; font-weight: 700; color: #475569; margin-bottom: 4px;">Delivery
-                        Channel</label>
-                    <select name="channel"
-                        style="width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.88rem; color: #091e42; background: #ffffff;">
-                        <option value="EMAIL">Email Outreach (Full Pitch &amp; Shortlist Link)</option>
-                        <option value="LINKEDIN">LinkedIn InMail / Direct Message (Punchy &amp; Conversational)</option>
-                    </select>
+
+        <!-- Step 1: Configuration & AI Generation -->
+        <div id="outreachStepGenerate">
+            <form id="generateOutreachForm" method="post" action="{% url 'growth_os:outreach_generate' lead.id %}">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <div style="display: flex; flex-direction: column; gap: 13px;">
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px;">
+                        <div>
+                            <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #475569; margin-bottom: 4px;">Delivery Channel</label>
+                            <select name="channel" id="genChannel"
+                                style="width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.86rem; color: #091e42; background: #ffffff;">
+                                <option value="EMAIL">Email Outreach (Full Pitch &amp; Shortlist Link)</option>
+                                <option value="LINKEDIN">LinkedIn InMail / Direct Message</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #475569; margin-bottom: 4px;">Sequence Touch</label>
+                            <select name="sequence_step" id="genSequenceStep"
+                                style="width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.86rem; color: #091e42; background: #ffffff;">
+                                <option value="1">Step 1: Initial Hook &amp; Candidate Shortlist Pitch</option>
+                                <option value="2">Step 2: Value-Add &amp; Risk Reversal Follow-Up (Day 4)</option>
+                                <option value="3">Step 3: Closing the Loop / Break-Up Touch (Day 8)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #475569; margin-bottom: 4px;">Recipient Decision Maker</label>
+                        <select name="contact_id" id="genContactSelect" onchange="syncRecipientEmailFromContact()"
+                            style="width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.86rem; color: #091e42; background: #ffffff;">
+                            {% for c in contacts %}
+                            <option value="{{ c.id }}" data-email="{{ c.email|default:default_recipient_email }}" {% if c.is_primary %}selected{% endif %}>{{ c.full_name }} ({{ c.job_title|default:"Lead Contact" }}){% if c.email %} - {{ c.email }}{% endif %}</option>
+                            {% empty %}
+                            <option value="" data-email="{{ default_recipient_email }}">General Leadership / Hiring Team</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px;">
+                        <div>
+                            <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #475569; margin-bottom: 4px;">Sender Email (From)</label>
+                            <input type="email" name="sender_email" id="genSenderEmail" value="{{ default_sender_email }}"
+                                placeholder="support@kodafriq.com"
+                                style="width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.86rem; color: #091e42; box-sizing: border-box;">
+                        </div>
+                        <div>
+                            <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #475569; margin-bottom: 4px;">Recipient Email (To)</label>
+                            <input type="email" name="recipient_email" id="genRecipientEmail" value="{{ default_recipient_email }}"
+                                placeholder="hiring@{{ lead.domain }}"
+                                style="width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.86rem; color: #091e42; box-sizing: border-box;">
+                        </div>
+                    </div>
+
+                    <div>
+                        <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #475569; margin-bottom: 4px;">Custom AI Context / Instructions (Optional)</label>
+                        <textarea name="custom_instructions" id="genCustomInstructions" rows="2"
+                            placeholder="Optional: emphasize specific open role, timeline, timezone overlap, or pricing note..."
+                            style="width: 100%; padding: 9px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.85rem; color: #091e42; font-family: inherit; box-sizing: border-box;"></textarea>
+                    </div>
+
+                    <div id="genErrorBox" style="display: none; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; border-radius: 8px; padding: 10px 12px; font-size: 0.8rem;"></div>
+
+                    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; font-size: 0.76rem; color: #64748b; line-height: 1.45;">
+                        <strong style="color: #091e42;">Human-in-the-Loop Preview:</strong> OpenRouter AI will draft a vendor-specific pitch referencing {{ lead.company_name }}'s detected hiring signals &amp; matched talent. The full draft will appear right here on screen so you can edit and confirm recipient/sender emails before sending.
+                        {% if openrouter_configured %}
+                        <span style="display: block; margin-top: 6px; color: #047857; font-weight: 600;">
+                            OpenRouter AI Active ({{ openrouter_model }}) &middot; <a href="{{ openrouter_admin_url }}" target="_blank" style="color: #006fe6; text-decoration: underline;">AI Settings in Control Panel</a>
+                        </span>
+                        {% else %}
+                        <span style="display: block; margin-top: 6px; color: #b45309; font-weight: 600;">
+                            OpenRouter API key not configured yet (smart template fallback active). <a href="{{ openrouter_admin_url }}" target="_blank" style="color: #006fe6; text-decoration: underline;">Set API key in Control Panel &rarr;</a>
+                        </span>
+                        {% endif %}
+                    </div>
+
+                    <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px;">
+                        <button type="button" onclick="closeGenerateOutreachModal()" class="gos-btn-secondary">Cancel</button>
+                        <button type="submit" id="genSubmitBtn" class="gos-btn-primary" style="background: #7c3aed;">
+                            <i data-feather="zap" style="width: 14px; height: 14px;"></i>
+                            <span id="genSubmitBtnText">Generate AI Pitch</span>
+                        </button>
+                    </div>
                 </div>
-                <div>
-                    <label
-                        style="display: block; font-size: 0.78rem; font-weight: 700; color: #475569; margin-bottom: 4px;">Sequence
-                        Touch</label>
-                    <select name="sequence_step"
-                        style="width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.88rem; color: #091e42; background: #ffffff;">
-                        <option value="1">Step 1: Initial Hook &amp; Candidate Shortlist Pitch</option>
-                        <option value="2">Step 2: Value-Add &amp; Risk Reversal Follow-Up (Day 4)</option>
-                        <option value="3">Step 3: Closing the Loop / Break-Up Touch (Day 8)</option>
-                    </select>
-                </div>
-                <div>
-                    <label
-                        style="display: block; font-size: 0.78rem; font-weight: 700; color: #475569; margin-bottom: 4px;">Recipient
-                        Decision Maker</label>
-                    <select name="contact_id"
-                        style="width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.88rem; color: #091e42; background: #ffffff;">
-                        {% for c in contacts %}
-                        <option value="{{ c.id }}" {% if c.is_primary %}selected{% endif %}>{{ c.full_name }} ({{
-                            c.job_title|default:"Lead Contact" }})</option>
-                        {% empty %}
-                        <option value="">General Leadership / Hiring Team</option>
-                        {% endfor %}
-                    </select>
-                </div>
-                <div
-                    style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 12px; font-size: 0.75rem; color: #64748b; line-height: 1.4;">
-                    <strong style="color: #091e42;">Human-in-the-Loop:</strong> The AI will draft tailored copy
-                    referencing this employer's detected vacancies and pre-screened candidate dossiers. You will be able
-                    to review, edit, and approve before sending.
-                </div>
-                <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px;">
-                    <button type="button"
-                        onclick="document.getElementById('generateOutreachModal').style.display='none'"
-                        class="gos-btn-secondary">Cancel</button>
-                    <button type="submit" class="gos-btn-primary" style="background: #7c3aed;">
-                        <i data-feather="zap" style="width: 14px; height: 14px;"></i>
-                        Generate Pitch
-                    </button>
-                </div>
+            </form>
+        </div>
+
+        <!-- Step 2: On-Screen Review, Edit & Confirm Before Sending -->
+        <div id="outreachStepPreview" style="display: none;">
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
+                <span id="previewModelBadge" style="font-size: 0.74rem; font-weight: 700; padding: 4px 10px; border-radius: 9999px; background: #faf5ff; color: #7c3aed; border: 1px solid #ddd6fe;">
+                    AI Generated Draft
+                </span>
+                <span id="previewAiNotice" style="display: none; font-size: 0.74rem; color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 4px 10px;"></span>
             </div>
-        </form>
+
+            <form id="previewApproveForm" method="post" action="">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+
+                <div id="previewEmailFields" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 12px;">
+                    <div>
+                        <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #091e42; margin-bottom: 4px;">Sender Email (From)</label>
+                        <input type="email" name="sender_email" id="previewSenderEmail" value="{{ default_sender_email }}"
+                            placeholder="support@kodafriq.com"
+                            style="width: 100%; padding: 9px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.86rem; color: #091e42; box-sizing: border-box;">
+                    </div>
+                    <div>
+                        <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #091e42; margin-bottom: 4px;">Recipient Email (To)</label>
+                        <input type="email" name="recipient_email" id="previewRecipientEmail" value="{{ default_recipient_email }}"
+                            placeholder="hiring@{{ lead.domain }}"
+                            style="width: 100%; padding: 9px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.86rem; color: #091e42; box-sizing: border-box;">
+                    </div>
+                </div>
+
+                <div style="margin-bottom: 12px;">
+                    <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #091e42; margin-bottom: 4px;">Subject Line</label>
+                    <input type="text" name="subject" id="previewSubject"
+                        style="width: 100%; padding: 9px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.88rem; color: #091e42; box-sizing: border-box;">
+                </div>
+
+                <div style="margin-bottom: 14px;">
+                    <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #091e42; margin-bottom: 4px;">Outreach Message Preview (Editable)</label>
+                    <textarea name="body_text" id="previewBodyText" rows="11"
+                        style="width: 100%; padding: 11px 13px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.86rem; color: #091e42; line-height: 1.55; font-family: inherit; box-sizing: border-box;"></textarea>
+                </div>
+
+                <div id="previewErrorBox" style="display: none; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; border-radius: 8px; padding: 10px 12px; font-size: 0.8rem; margin-bottom: 12px;"></div>
+
+                <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; border-top: 1px solid #e2e8f0; padding-top: 14px;">
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <button type="button" id="previewBackBtn" onclick="backToGenerateStep()" class="gos-btn-secondary" style="padding: 7px 12px; font-size: 0.8rem;">
+                            &larr; Regenerate
+                        </button>
+                        <button type="button" id="previewDiscardBtn" onclick="discardPreviewOutreach()" class="gos-btn-secondary" style="padding: 7px 12px; font-size: 0.8rem; color: #dc2626 !important; border-color: #fca5a5;">
+                            Discard
+                        </button>
+                    </div>
+
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <button type="button" id="previewSaveBtn" onclick="savePreviewDraft()" class="gos-btn-secondary" style="padding: 8px 14px; font-size: 0.82rem;">
+                            Save Draft
+                        </button>
+                        <button type="submit" id="previewApproveBtn" class="gos-btn-primary" style="background: #10b981; padding: 8px 16px; font-size: 0.84rem;">
+                            <i data-feather="send" style="width: 14px; height: 14px;"></i>
+                            <span id="previewApproveBtnText">Approve &amp; Send Email</span>
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </div>
     </div>
 </div>
+
+<script>
+    let currentPreviewUrls = {
+        approve: '',
+        save: '',
+        reject: '',
+        channel: 'EMAIL',
+        status: 'DRAFT_PENDING_APPROVAL'
+    };
+
+    function syncRecipientEmailFromContact() {
+        const sel = document.getElementById('genContactSelect');
+        const recInput = document.getElementById('genRecipientEmail');
+        if (!sel || !recInput) return;
+        const opt = sel.options[sel.selectedIndex];
+        const email = opt ? (opt.getAttribute('data-email') || '') : '';
+        if (email) recInput.value = email;
+    }
+
+    function openGenerateOutreachModal() {
+        const modal = document.getElementById('generateOutreachModal');
+        const stepGen = document.getElementById('outreachStepGenerate');
+        const stepPrev = document.getElementById('outreachStepPreview');
+        const titleEl = document.getElementById('outreachModalTitle');
+        const errEl = document.getElementById('genErrorBox');
+        if (titleEl) titleEl.textContent = 'Generate AI Outreach Pitch';
+        if (stepGen) stepGen.style.display = 'block';
+        if (stepPrev) stepPrev.style.display = 'none';
+        if (errEl) errEl.style.display = 'none';
+        syncRecipientEmailFromContact();
+        if (modal) modal.style.display = 'flex';
+        if (window.feather) feather.replace();
+    }
+
+    function closeGenerateOutreachModal() {
+        const modal = document.getElementById('generateOutreachModal');
+        if (modal) modal.style.display = 'none';
+    }
+
+    function showPreviewStep(data) {
+        const modal = document.getElementById('generateOutreachModal');
+        const stepGen = document.getElementById('outreachStepGenerate');
+        const stepPrev = document.getElementById('outreachStepPreview');
+        const titleEl = document.getElementById('outreachModalTitle');
+        const errEl = document.getElementById('previewErrorBox');
+        const aiNotice = document.getElementById('previewAiNotice');
+        const modelBadge = document.getElementById('previewModelBadge');
+        const approveForm = document.getElementById('previewApproveForm');
+        const emailFields = document.getElementById('previewEmailFields');
+        const approveBtnText = document.getElementById('previewApproveBtnText');
+        const backBtn = document.getElementById('previewBackBtn');
+        const discardBtn = document.getElementById('previewDiscardBtn');
+
+        currentPreviewUrls = {
+            approve: data.approve_url || '',
+            save: data.save_url || '',
+            reject: data.reject_url || '',
+            channel: data.channel || 'EMAIL',
+            status: data.status || 'DRAFT_PENDING_APPROVAL'
+        };
+
+        if (titleEl) titleEl.textContent = 'Review & Confirm Outreach Before Sending';
+        if (approveForm && data.approve_url) approveForm.action = data.approve_url;
+        if (errEl) errEl.style.display = 'none';
+
+        document.getElementById('previewSenderEmail').value = data.sender_email || '{{ default_sender_email|escapejs }}';
+        document.getElementById('previewRecipientEmail').value = data.recipient_email || '{{ default_recipient_email|escapejs }}';
+        document.getElementById('previewSubject').value = data.subject || '';
+        document.getElementById('previewBodyText').value = data.body_text || '';
+
+        if (emailFields) {
+            emailFields.style.display = (data.channel === 'LINKEDIN') ? 'none' : 'grid';
+        }
+        if (modelBadge) {
+            modelBadge.textContent = data.used_ai
+                ? ('OpenRouter AI • ' + (data.ai_model_used || 'openrouter/free'))
+                : ('Draft • ' + (data.ai_model_used || 'Template'));
+        }
+        if (aiNotice) {
+            if (data.ai_error) {
+                aiNotice.textContent = data.ai_error;
+                aiNotice.style.display = 'inline-block';
+            } else {
+                aiNotice.style.display = 'none';
+            }
+        }
+        if (approveBtnText) {
+            if (data.status === 'SENT' || data.status === 'REPLIED') {
+                approveBtnText.textContent = 'Save Changes';
+            } else {
+                approveBtnText.textContent = (data.channel === 'LINKEDIN') ? 'Approve & Mark Sent' : 'Approve & Send Email';
+            }
+        }
+        if (backBtn) backBtn.style.display = data.from_existing ? 'none' : 'inline-flex';
+        if (discardBtn) discardBtn.style.display = (data.status === 'SENT' || data.status === 'REPLIED') ? 'none' : 'inline-flex';
+
+        if (stepGen) stepGen.style.display = 'none';
+        if (stepPrev) stepPrev.style.display = 'block';
+        if (modal) modal.style.display = 'flex';
+        if (window.feather) feather.replace();
+    }
+
+    function openExistingOutreachPreview(btn) {
+        showPreviewStep({
+            from_existing: true,
+            outreach_id: btn.dataset.outreachId,
+            channel: btn.dataset.channel,
+            sender_email: btn.dataset.senderEmail,
+            recipient_email: btn.dataset.recipientEmail,
+            subject: btn.dataset.subject,
+            body_text: btn.dataset.body,
+            used_ai: (btn.dataset.model || '').indexOf('fallback') === -1,
+            ai_model_used: btn.dataset.model,
+            status: btn.dataset.status,
+            approve_url: btn.dataset.approveUrl,
+            save_url: btn.dataset.saveUrl,
+            reject_url: btn.dataset.rejectUrl
+        });
+    }
+
+    function backToGenerateStep() {
+        document.getElementById('outreachModalTitle').textContent = 'Generate AI Outreach Pitch';
+        document.getElementById('outreachStepPreview').style.display = 'none';
+        document.getElementById('outreachStepGenerate').style.display = 'block';
+    }
+
+    function getOutreachCsrf() {
+        const el = document.querySelector('#generateOutreachForm input[name="csrfmiddlewaretoken"]');
+        return el ? el.value : '';
+    }
+
+    function savePreviewDraft() {
+        if (!currentPreviewUrls.save) return;
+        const errEl = document.getElementById('previewErrorBox');
+        const body = new URLSearchParams();
+        body.append('sender_email', document.getElementById('previewSenderEmail').value);
+        body.append('recipient_email', document.getElementById('previewRecipientEmail').value);
+        body.append('subject', document.getElementById('previewSubject').value);
+        body.append('body_text', document.getElementById('previewBodyText').value);
+
+        fetch(currentPreviewUrls.save, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'X-CSRFToken': getOutreachCsrf(),
+                'X-Requested-With': 'XMLHttpRequest',
+                'Accept': 'application/json'
+            },
+            body: body.toString()
+        })
+        .then(r => r.json())
+        .then(data => {
+            if (data.success) {
+                if (window.showToast) window.showToast(data.message || 'Draft saved!', 'success');
+                window.location.href = window.location.pathname;
+            } else if (errEl) {
+                errEl.textContent = data.error || 'Could not save draft.';
+                errEl.style.display = 'block';
+            }
+        })
+        .catch(() => {
+            if (errEl) {
+                errEl.textContent = 'Network error saving draft.';
+                errEl.style.display = 'block';
+            }
+        });
+    }
+
+    function discardPreviewOutreach() {
+        if (!currentPreviewUrls.reject) return;
+        fetch(currentPreviewUrls.reject, {
+            method: 'POST',
+            headers: {
+                'X-CSRFToken': getOutreachCsrf(),
+                'X-Requested-With': 'XMLHttpRequest',
+                'Accept': 'application/json'
+            }
+        })
+        .then(r => r.json())
+        .then(() => {
+            closeGenerateOutreachModal();
+            window.location.href = window.location.pathname;
+        })
+        .catch(() => closeGenerateOutreachModal());
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        if (window.feather) feather.replace();
+
+        const genForm = document.getElementById('generateOutreachForm');
+        if (genForm) {
+            genForm.addEventListener('submit', function (e) {
+                e.preventDefault();
+                const btn = document.getElementById('genSubmitBtn');
+                const btnTxt = document.getElementById('genSubmitBtnText');
+                const errEl = document.getElementById('genErrorBox');
+                if (errEl) errEl.style.display = 'none';
+                if (btn) btn.disabled = true;
+                if (btnTxt) btnTxt.textContent = 'Generating with OpenRouter AI...';
+
+                const formData = new FormData(genForm);
+                fetch(genForm.action, {
+                    method: 'POST',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'Accept': 'application/json'
+                    },
+                    body: formData
+                })
+                .then(res => res.json().then(d => ({ ok: res.ok, data: d })))
+                .then(({ ok, data }) => {
+                    if (btn) btn.disabled = false;
+                    if (btnTxt) btnTxt.textContent = 'Generate AI Pitch';
+                    if (ok && data.success) {
+                        showPreviewStep(data);
+                    } else if (errEl) {
+                        errEl.textContent = data.error || 'Failed to generate outreach draft.';
+                        errEl.style.display = 'block';
+                    }
+                })
+                .catch(() => {
+                    if (btn) btn.disabled = false;
+                    if (btnTxt) btnTxt.textContent = 'Generate AI Pitch';
+                    if (errEl) {
+                        errEl.textContent = 'Network error generating pitch. Please try again.';
+                        errEl.style.display = 'block';
+                    }
+                });
+            });
+        }
+
+        const approveForm = document.getElementById('previewApproveForm');
+        if (approveForm) {
+            approveForm.addEventListener('submit', function (e) {
+                e.preventDefault();
+                const btn = document.getElementById('previewApproveBtn');
+                const btnTxt = document.getElementById('previewApproveBtnText');
+                const errEl = document.getElementById('previewErrorBox');
+                if (errEl) errEl.style.display = 'none';
+                const prevText = btnTxt ? btnTxt.textContent : 'Approve & Send';
+                if (btn) btn.disabled = true;
+                if (btnTxt) btnTxt.textContent = 'Sending...';
+
+                const formData = new FormData(approveForm);
+                fetch(approveForm.action, {
+                    method: 'POST',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'Accept': 'application/json'
+                    },
+                    body: formData
+                })
+                .then(res => res.json().then(d => ({ ok: res.ok, data: d })))
+                .then(({ ok, data }) => {
+                    if (btn) btn.disabled = false;
+                    if (btnTxt) btnTxt.textContent = prevText;
+                    if (ok && data.success) {
+                        closeGenerateOutreachModal();
+                        if (window.showToast) window.showToast(data.message || 'Outreach sent!', 'success');
+                        setTimeout(() => { window.location.href = window.location.pathname; }, 500);
+                    } else if (errEl) {
+                        errEl.textContent = data.error || 'Could not approve/send outreach.';
+                        errEl.style.display = 'block';
+                    }
+                })
+                .catch(() => {
+                    if (btn) btn.disabled = false;
+                    if (btnTxt) btnTxt.textContent = prevText;
+                    if (errEl) {
+                        errEl.textContent = 'Network error while dispatching outreach.';
+                        errEl.style.display = 'block';
+                    }
+                });
+            });
+        }
+
+        {% if preview_outreach %}
+        showPreviewStep({
+            from_existing: true,
+            outreach_id: '{{ preview_outreach.id }}',
+            channel: '{{ preview_outreach.channel }}',
+            sender_email: '{{ preview_outreach.sender_email|default:default_sender_email|escapejs }}',
+            recipient_email: '{{ preview_outreach.recipient_email|default:default_recipient_email|escapejs }}',
+            subject: '{{ preview_outreach.subject|escapejs }}',
+            body_text: '{{ preview_outreach.body_text|escapejs }}',
+            used_ai: '{{ preview_outreach.ai_model_used|escapejs }}'.indexOf('fallback') === -1,
+            ai_model_used: '{{ preview_outreach.ai_model_used|default:"AI Draft"|escapejs }}',
+            status: '{{ preview_outreach.status }}',
+            approve_url: '{% url "growth_os:outreach_approve" preview_outreach.id %}',
+            save_url: '{% url "growth_os:outreach_save_draft" preview_outreach.id %}',
+            reject_url: '{% url "growth_os:outreach_reject" preview_outreach.id %}'
+        });
+        {% endif %}
+    });
+</script>
 {% endblock %}

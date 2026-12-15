@@ -1,9 +1,11 @@
+from django import forms
 from django.contrib import admin
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
 from .models import (
     EmployerLead, LeadContact, HiringSignal, TalentReverseMatch,
-    OutreachMessage, CRMOpportunity, CRMActivity, GrowthAutomationLog
+    OutreachMessage, CRMOpportunity, CRMActivity, GrowthAutomationLog,
+    GrowthOSAIConfig
 )
 
 
@@ -239,5 +241,79 @@ class GrowthAutomationLogAdmin(admin.ModelAdmin):
             bg, text, obj.get_status_display()
         )
     status_badge.short_description = 'Status'
+
+
+class GrowthOSAIConfigForm(forms.ModelForm):
+    class Meta:
+        model = GrowthOSAIConfig
+        fields = '__all__'
+        widgets = {
+            'openrouter_api_key': forms.PasswordInput(
+                render_value=True,
+                attrs={'style': 'width: 480px; font-family: monospace;', 'placeholder': 'sk-or-v1-...'}
+            ),
+            'openrouter_model': forms.TextInput(
+                attrs={'style': 'width: 420px; font-family: monospace;', 'placeholder': 'openrouter/free'}
+            ),
+            'openrouter_base_url': forms.URLInput(
+                attrs={'style': 'width: 480px; font-family: monospace;'}
+            ),
+            'default_sender_email': forms.EmailInput(
+                attrs={'style': 'width: 340px;'}
+            ),
+        }
+
+
+@admin.register(GrowthOSAIConfig)
+class GrowthOSAIConfigAdmin(admin.ModelAdmin):
+    form = GrowthOSAIConfigForm
+    list_display = (
+        'status_badge',
+        'ai_ready_badge',
+        'openrouter_model',
+        'default_sender_email',
+        'api_key_preview',
+        'updated_at',
+    )
+    readonly_fields = ('created_at', 'updated_at')
+
+    fieldsets = (
+        ("OpenRouter AI Status & Credentials", {
+            'fields': ('is_active', 'openrouter_enabled', 'openrouter_api_key', 'openrouter_model'),
+            'description': (
+                "Configure OpenRouter directly in the Control Panel (no .env edits required). "
+                "Generate a key at https://openrouter.ai/keys and keep model set to 'openrouter/free' to route automatically through free models."
+            ),
+        }),
+        ("Outreach Defaults & Request Headers", {
+            'fields': ('default_sender_email', 'openrouter_base_url', 'site_url', 'app_name'),
+        }),
+        ("Timestamps", {
+            'fields': ('created_at', 'updated_at'),
+            'classes': ('collapse',),
+        }),
+    )
+
+    def status_badge(self, obj):
+        if obj.is_active:
+            return mark_safe('<span style="background:#059669;color:#fff;padding:3px 9px;border-radius:6px;font-weight:800;font-size:11px;">ACTIVE</span>')
+        return mark_safe('<span style="background:#94a3b8;color:#fff;padding:3px 9px;border-radius:6px;font-weight:700;font-size:11px;">INACTIVE</span>')
+    status_badge.short_description = 'Status'
+
+    def ai_ready_badge(self, obj):
+        if not obj.openrouter_enabled:
+            return mark_safe('<span style="background:#f1f5f9;color:#64748b;padding:3px 8px;border-radius:6px;font-weight:700;font-size:11px;">Disabled</span>')
+        if obj.is_configured():
+            return mark_safe('<span style="background:#eff6ff;color:#006fe6;padding:3px 8px;border-radius:6px;font-weight:800;font-size:11px;">✓ Ready</span>')
+        return mark_safe('<span style="background:#fef2f2;color:#dc2626;padding:3px 8px;border-radius:6px;font-weight:700;font-size:11px;">API Key Missing</span>')
+    ai_ready_badge.short_description = 'OpenRouter State'
+
+    def api_key_preview(self, obj):
+        key = (obj.openrouter_api_key or '').strip()
+        if not key:
+            return mark_safe('<span style="color:#94a3b8;font-style:italic;">Not set</span>')
+        masked = f"{key[:10]}...{key[-4:]}" if len(key) > 16 else f"{key[:4]}..."
+        return format_html('<code style="font-size:11px;background:#f1f5f9;padding:2px 6px;border-radius:4px;">{}</code>', masked)
+    api_key_preview.short_description = 'API Key'
 
 

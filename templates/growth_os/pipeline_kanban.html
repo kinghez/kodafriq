@@ -1170,20 +1170,8 @@
                         <span style="font-size: 0.75rem;">&#9662;</span>
                     </button>
                     <div class="crm-dropdown-menu" id="outreachDropMenu">
-                        <form method="post" action="{{ selected_opp.outreach_generate_url }}" id="wbOutreachEmailForm" style="margin: 0;">
-                            {% csrf_token %}
-                            <input type="hidden" name="channel" value="EMAIL">
-                            <input type="hidden" name="sequence_step" value="1">
-                            <input type="hidden" name="next" value="{% url 'growth_os:pipeline_kanban' %}?selected={{ selected_opp.opp_id }}">
-                            <button type="submit">Queue Email Outreach (Step 1)</button>
-                        </form>
-                        <form method="post" action="{{ selected_opp.outreach_generate_url }}" id="wbOutreachLinkedinForm" style="margin: 0;">
-                            {% csrf_token %}
-                            <input type="hidden" name="channel" value="LINKEDIN">
-                            <input type="hidden" name="sequence_step" value="1">
-                            <input type="hidden" name="next" value="{% url 'growth_os:pipeline_kanban' %}?selected={{ selected_opp.opp_id }}">
-                            <button type="submit">Queue LinkedIn InMail</button>
-                        </form>
+                        <button type="button" onclick="openPipelineOutreachModal('EMAIL'); closeAllMenus();">Generate AI Email Outreach</button>
+                        <button type="button" onclick="openPipelineOutreachModal('LINKEDIN'); closeAllMenus();">Generate AI LinkedIn InMail</button>
                         <a href="{% url 'growth_os:outreach_queue' %}">Open Outreach Review Queue</a>
                     </div>
                 </div>
@@ -1447,6 +1435,100 @@
     </div>
 </div>
 
+<!-- Pipeline AI Outreach Studio Modal -->
+<div class="crm-modal-overlay" id="pipelineOutreachModal">
+    <div class="crm-modal-box" style="max-width: 680px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px;">
+            <div>
+                <h3 style="margin: 0; font-size: 1.08rem; font-weight: 800; color: #0f172a;" id="plOutreachTitle">Generate AI Outreach</h3>
+                <div style="font-size: 0.78rem; color: #64748b; margin-top: 2px;">OpenRouter AI &bull; <strong id="plOutreachCompanyName">{{ selected_opp.company_name|default:"" }}</strong></div>
+            </div>
+            <button type="button" onclick="closePipelineOutreachModal()" style="background: none; border: none; font-size: 1.35rem; cursor: pointer; color: #64748b;">&times;</button>
+        </div>
+
+        <div id="plOutreachStepGen">
+            <form id="plOutreachGenForm" method="post" action="">
+                {% csrf_token %}
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 12px;">
+                    <div>
+                        <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Delivery Channel</label>
+                        <select name="channel" id="plGenChannel" class="crm-filter-control" style="width: 100%;">
+                            <option value="EMAIL">Email Outreach</option>
+                            <option value="LINKEDIN">LinkedIn InMail</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Sequence Touch</label>
+                        <select name="sequence_step" id="plGenStep" class="crm-filter-control" style="width: 100%;">
+                            <option value="1">Step 1: Initial Hook &amp; Shortlist Pitch</option>
+                            <option value="2">Step 2: Value-Add Follow-Up (Day 4)</option>
+                            <option value="3">Step 3: Break-Up Touch (Day 8)</option>
+                        </select>
+                    </div>
+                </div>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 12px;">
+                    <div>
+                        <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Sender Email (From)</label>
+                        <input type="email" name="sender_email" id="plGenSenderEmail" value="{{ default_sender_email }}" class="crm-filter-control" style="width: 100%;" placeholder="support@kodafriq.com">
+                    </div>
+                    <div>
+                        <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Recipient Email (To)</label>
+                        <input type="email" name="recipient_email" id="plGenRecipientEmail" value="" class="crm-filter-control" style="width: 100%;" placeholder="hiring@company.com">
+                    </div>
+                </div>
+                <div style="margin-bottom: 12px;">
+                    <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Custom Context / Focus (Optional)</label>
+                    <textarea name="custom_instructions" id="plGenInstructions" rows="2" class="crm-filter-control" style="width: 100%; font-family: inherit;" placeholder="Optional: emphasize specific open vacancy or hiring angle..."></textarea>
+                </div>
+                <div id="plGenErr" style="display: none; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; border-radius: 8px; padding: 9px 12px; font-size: 0.78rem; margin-bottom: 10px;"></div>
+                <div style="display: flex; justify-content: flex-end; gap: 10px;">
+                    <button type="button" class="crm-btn-outline" onclick="closePipelineOutreachModal()">Cancel</button>
+                    <button type="submit" id="plGenSubmitBtn" class="crm-btn-green" style="width: auto; padding: 8px 18px; background: #7c3aed;">Generate AI Pitch</button>
+                </div>
+            </form>
+        </div>
+
+        <div id="plOutreachStepPrev" style="display: none;">
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+                <span id="plPrevModelBadge" style="font-size: 0.72rem; font-weight: 700; padding: 3px 9px; border-radius: 9999px; background: #faf5ff; color: #7c3aed; border: 1px solid #ddd6fe;">AI Draft</span>
+                <span id="plPrevAiNotice" style="display: none; font-size: 0.72rem; color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 3px 9px;"></span>
+            </div>
+            <form id="plPrevApproveForm" method="post" action="">
+                {% csrf_token %}
+                <div id="plPrevEmailRow" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 10px;">
+                    <div>
+                        <label style="display: block; font-size: 0.76rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Sender Email (From)</label>
+                        <input type="email" name="sender_email" id="plPrevSenderEmail" class="crm-filter-control" style="width: 100%;" placeholder="support@kodafriq.com">
+                    </div>
+                    <div>
+                        <label style="display: block; font-size: 0.76rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Recipient Email (To)</label>
+                        <input type="email" name="recipient_email" id="plPrevRecipientEmail" class="crm-filter-control" style="width: 100%;" placeholder="hiring@company.com">
+                    </div>
+                </div>
+                <div style="margin-bottom: 10px;">
+                    <label style="display: block; font-size: 0.76rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Subject</label>
+                    <input type="text" name="subject" id="plPrevSubject" class="crm-filter-control" style="width: 100%;">
+                </div>
+                <div style="margin-bottom: 12px;">
+                    <label style="display: block; font-size: 0.76rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Message Preview (Editable)</label>
+                    <textarea name="body_text" id="plPrevBody" rows="10" class="crm-filter-control" style="width: 100%; font-family: inherit; line-height: 1.5;"></textarea>
+                </div>
+                <div id="plPrevErr" style="display: none; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; border-radius: 8px; padding: 9px 12px; font-size: 0.78rem; margin-bottom: 10px;"></div>
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                    <div style="display: flex; gap: 8px;">
+                        <button type="button" class="crm-btn-outline" onclick="backToPipelineGen()">&larr; Regenerate</button>
+                        <button type="button" class="crm-btn-outline" style="color: #dc2626; border-color: #fecaca;" onclick="discardPipelineOutreach()">Discard</button>
+                    </div>
+                    <div style="display: flex; gap: 8px;">
+                        <button type="button" class="crm-btn-outline" onclick="savePipelineDraft()">Save Draft</button>
+                        <button type="submit" id="plPrevApproveBtn" class="crm-btn-green" style="width: auto; padding: 8px 16px;">Approve &amp; Send</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
 {{ opps_payload|json_script:"crmOpportunitiesPayload" }}
 {% endblock %}
 
@@ -1456,10 +1538,13 @@
 const crmOppDataEl = document.getElementById('crmOpportunitiesPayload');
 const crmOppData = crmOppDataEl ? JSON.parse(crmOppDataEl.textContent) : {};
 let activeDraggedCard = null;
+let selectedOppId = "{% if selected_opp %}{{ selected_opp.opp_id }}{% endif %}";
+let pipelineOutreachUrls = { approve: '', save: '', reject: '' };
 
 document.addEventListener('DOMContentLoaded', function() {
     if (typeof feather !== 'undefined') feather.replace();
     initPipelineDragDrop();
+    initPipelineOutreachHandlers();
 });
 
 function toggleExtendedPipeline() {
@@ -1513,6 +1598,7 @@ function selectOpportunityCard(oppId, ev) {
     if (ev && ev.target.closest('.crm-kebab-btn, .crm-kebab-menu')) return;
     const data = crmOppData[oppId];
     if (!data) return;
+    selectedOppId = oppId;
 
     document.querySelectorAll('.crm-opp-card').forEach(c => c.classList.remove('is-selected'));
     const cardEl = document.getElementById('opp-card-' + oppId);
@@ -1551,10 +1637,6 @@ function selectOpportunityCard(oppId, ev) {
     if (compatBar) compatBar.style.width = `${data.compatibility_score}%`;
 
     // Hydrate action URLs
-    ['wbOutreachEmailForm', 'wbOutreachLinkedinForm'].forEach(fId => {
-        const f = document.getElementById(fId);
-        if (f) f.action = data.outreach_generate_url;
-    });
     const dossierLink = document.getElementById('wbLinkDossier');
     if (dossierLink) dossierLink.href = data.detail_url;
     const convLink = document.getElementById('wbLinkConvert');
@@ -1787,6 +1869,173 @@ function openActivityDetailModal(title, details) {
 function openTasksModal() {
     const m = document.getElementById('allTasksModal');
     if (m) m.style.display = 'flex';
+}
+
+function openPipelineOutreachModal(channel) {
+    const data = crmOppData[selectedOppId] || Object.values(crmOppData)[0];
+    if (!data) return;
+    const modal = document.getElementById('pipelineOutreachModal');
+    document.getElementById('plOutreachTitle').textContent = 'Generate AI Outreach';
+    document.getElementById('plOutreachCompanyName').textContent = data.company_name;
+    document.getElementById('plGenChannel').value = channel || 'EMAIL';
+    document.getElementById('plGenSenderEmail').value = '{{ default_sender_email|escapejs }}' || 'support@kodafriq.com';
+    const contactEmail = (data.contacts && data.contacts.length && data.contacts[0].email) ? data.contacts[0].email : '';
+    document.getElementById('plGenRecipientEmail').value = data.display_email || contactEmail || '';
+    const genForm = document.getElementById('plOutreachGenForm');
+    if (genForm) genForm.action = data.outreach_generate_url;
+    document.getElementById('plGenErr').style.display = 'none';
+    document.getElementById('plOutreachStepPrev').style.display = 'none';
+    document.getElementById('plOutreachStepGen').style.display = 'block';
+    if (modal) modal.style.display = 'flex';
+}
+
+function closePipelineOutreachModal() {
+    const modal = document.getElementById('pipelineOutreachModal');
+    if (modal) modal.style.display = 'none';
+}
+
+function backToPipelineGen() {
+    document.getElementById('plOutreachTitle').textContent = 'Generate AI Outreach';
+    document.getElementById('plOutreachStepPrev').style.display = 'none';
+    document.getElementById('plOutreachStepGen').style.display = 'block';
+}
+
+function showPipelineOutreachPreview(res) {
+    pipelineOutreachUrls = {
+        approve: res.approve_url || '',
+        save: res.save_url || '',
+        reject: res.reject_url || ''
+    };
+    document.getElementById('plOutreachTitle').textContent = 'Review & Confirm Outreach Before Sending';
+    document.getElementById('plPrevSenderEmail').value = res.sender_email || '{{ default_sender_email|escapejs }}';
+    document.getElementById('plPrevRecipientEmail').value = res.recipient_email || '';
+    document.getElementById('plPrevSubject').value = res.subject || '';
+    document.getElementById('plPrevBody').value = res.body_text || '';
+    document.getElementById('plPrevEmailRow').style.display = (res.channel === 'LINKEDIN') ? 'none' : 'grid';
+    document.getElementById('plPrevModelBadge').textContent = res.used_ai
+        ? ('OpenRouter AI • ' + (res.ai_model_used || 'openrouter/free'))
+        : ('Draft • ' + (res.ai_model_used || 'Template'));
+    const notice = document.getElementById('plPrevAiNotice');
+    if (res.ai_error) {
+        notice.textContent = res.ai_error;
+        notice.style.display = 'inline-block';
+    } else {
+        notice.style.display = 'none';
+    }
+    document.getElementById('plPrevErr').style.display = 'none';
+    document.getElementById('plPrevApproveForm').action = res.approve_url || '';
+    document.getElementById('plPrevApproveBtn').textContent = (res.channel === 'LINKEDIN') ? 'Approve & Mark Sent' : 'Approve & Send Email';
+    document.getElementById('plOutreachStepGen').style.display = 'none';
+    document.getElementById('plOutreachStepPrev').style.display = 'block';
+}
+
+function savePipelineDraft() {
+    if (!pipelineOutreachUrls.save) return;
+    const body = new URLSearchParams();
+    body.append('sender_email', document.getElementById('plPrevSenderEmail').value);
+    body.append('recipient_email', document.getElementById('plPrevRecipientEmail').value);
+    body.append('subject', document.getElementById('plPrevSubject').value);
+    body.append('body_text', document.getElementById('plPrevBody').value);
+    fetch(pipelineOutreachUrls.save, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'X-CSRFToken': getCrmCookie('csrftoken'),
+            'X-Requested-With': 'XMLHttpRequest',
+            'Accept': 'application/json'
+        },
+        body: body.toString()
+    }).then(r => r.json()).then(d => {
+        if (d.success) {
+            closePipelineOutreachModal();
+            showCrmToast(d.message || 'Outreach draft saved to queue.');
+        }
+    });
+}
+
+function discardPipelineOutreach() {
+    if (!pipelineOutreachUrls.reject) return closePipelineOutreachModal();
+    fetch(pipelineOutreachUrls.reject, {
+        method: 'POST',
+        headers: {
+            'X-CSRFToken': getCrmCookie('csrftoken'),
+            'X-Requested-With': 'XMLHttpRequest',
+            'Accept': 'application/json'
+        }
+    }).then(() => closePipelineOutreachModal());
+}
+
+function initPipelineOutreachHandlers() {
+    const genForm = document.getElementById('plOutreachGenForm');
+    if (genForm) {
+        genForm.addEventListener('submit', function(e) {
+            e.preventDefault();
+            const btn = document.getElementById('plGenSubmitBtn');
+            const err = document.getElementById('plGenErr');
+            err.style.display = 'none';
+            btn.disabled = true;
+            btn.textContent = 'Generating with OpenRouter AI...';
+            fetch(genForm.action, {
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+                body: new FormData(genForm)
+            })
+            .then(r => r.json().then(d => ({ ok: r.ok, data: d })))
+            .then(({ ok, data }) => {
+                btn.disabled = false;
+                btn.textContent = 'Generate AI Pitch';
+                if (ok && data.success) {
+                    showPipelineOutreachPreview(data);
+                } else {
+                    err.textContent = data.error || 'Could not generate AI pitch.';
+                    err.style.display = 'block';
+                }
+            })
+            .catch(() => {
+                btn.disabled = false;
+                btn.textContent = 'Generate AI Pitch';
+                err.textContent = 'Network error generating pitch.';
+                err.style.display = 'block';
+            });
+        });
+    }
+
+    const appForm = document.getElementById('plPrevApproveForm');
+    if (appForm) {
+        appForm.addEventListener('submit', function(e) {
+            e.preventDefault();
+            const btn = document.getElementById('plPrevApproveBtn');
+            const err = document.getElementById('plPrevErr');
+            err.style.display = 'none';
+            const prevLabel = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = 'Sending...';
+            fetch(appForm.action, {
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+                body: new FormData(appForm)
+            })
+            .then(r => r.json().then(d => ({ ok: r.ok, data: d })))
+            .then(({ ok, data }) => {
+                btn.disabled = false;
+                btn.textContent = prevLabel;
+                if (ok && data.success) {
+                    closePipelineOutreachModal();
+                    showCrmToast(data.message || 'Outreach sent!');
+                    setTimeout(() => { window.location.reload(); }, 600);
+                } else {
+                    err.textContent = data.error || 'Could not send outreach.';
+                    err.style.display = 'block';
+                }
+            })
+            .catch(() => {
+                btn.disabled = false;
+                btn.textContent = prevLabel;
+                err.textContent = 'Network error sending outreach.';
+                err.style.display = 'block';
+            });
+        });
+    }
 }
 
 function getCrmCookie(name) {

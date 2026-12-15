@@ -101,8 +101,7 @@
 <div
     style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; flex-wrap: wrap; gap: 12px;">
     <div style="font-size: 0.9rem; font-weight: 700; color: #091e42;">
-        Found <span style="color: #006fe6;">{{ total_matching_count }}</span> matching employer lead{{
-        total_matching_count|pluralize }}
+        Found <span style="color: #006fe6;">{{ total_matching_count }}</span> matching employer lead{{ total_matching_count|pluralize }}
     </div>
 
     <div style="display: flex; align-items: center; gap: 10px;">
@@ -223,8 +222,7 @@
                     <td style="padding: 14px 14px; font-size: 0.8rem;">
                         {% if lead.primary_contact %}
                         <div style="font-weight: 600; color: #091e42;">{{ lead.primary_contact.full_name }}</div>
-                        <div style="font-size: 0.72rem; color: #64748b;">{{
-                            lead.primary_contact.job_title|default:"Executive" }}</div>
+                        <div style="font-size: 0.72rem; color: #64748b;">{{ lead.primary_contact.job_title|default:"Executive" }}</div>
                         {% else %}
                         <span style="color: #94a3b8; font-style: italic; font-size: 0.75rem;">No contact logged</span>
                         {% endif %}
