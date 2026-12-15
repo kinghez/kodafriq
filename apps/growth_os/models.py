@@ -487,6 +487,17 @@ class OutreachMessage(models.Model):
     def __str__(self):
         return f"{self.channel} to {self.lead.company_name}: '{self.subject[:40]}...' [{self.get_status_display()}]"
 
+    @property
+    def display_recipient_email(self) -> str:
+        """Safely resolves the target email address without assuming a contact FK is present."""
+        if self.recipient_email:
+            return self.recipient_email.strip()
+        if self.contact_id and self.contact and self.contact.email:
+            return self.contact.email.strip()
+        if self.lead_id and self.lead:
+            return self.lead.display_email
+        return ''
+
 
 class CRMOpportunity(models.Model):
     """

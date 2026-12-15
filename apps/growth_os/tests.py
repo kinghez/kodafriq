@@ -2025,6 +2025,29 @@ class GrowthOSMatchingOpenRouterAndTemplateFixTests(TestCase):
         self.assertIn('Control Panel', payload['ai_error'])
         self.assertFalse(mock_post.called)
 
+    def test_outreach_queue_renders_email_draft_without_contact_under_debug_false(self):
+        """Regression test: OutreachMessage with contact=None must not raise VariableDoesNotExist in templates."""
+        from django.test import override_settings
+
+        OutreachMessage.objects.create(
+            lead=self.lead,
+            contact=None,
+            channel=OutreachMessage.Channel.EMAIL,
+            sequence_step=1,
+            sender_email='support@kodafriq.com',
+            recipient_email='',
+            subject='General Company Pitch',
+            body_text='Hello hiring team',
+            status=OutreachMessage.Status.DRAFT_PENDING_APPROVAL,
+        )
+        with override_settings(DEBUG=False, ALLOWED_HOSTS=['*']):
+            for status_param in ['DRAFT_PENDING_APPROVAL', 'SENT', 'REPLIED', 'REJECTED', 'ALL']:
+                res = self.client.get(reverse('growth_os:outreach_queue') + f'?status={status_param}')
+                self.assertEqual(res.status_code, 200)
+            html = self.client.get(reverse('growth_os:outreach_queue')).content.decode('utf-8')
+            self.assertIn('General Company Outreach', html)
+            self.assertIn('talent@edgetier.com', html)
+
 
 
 
