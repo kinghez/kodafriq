@@ -40,7 +40,13 @@ from .services.discovery import (
     search_healthcare_employers, import_discovered_lead, import_leads_from_csv
 )
 from .services.connectors import search_all_connectors, CONNECTOR_REGISTRY
-from .services.connectors.base import is_worldwide_location, location_matches
+from .services.connectors.base import (
+    extract_search_tokens,
+    is_worldwide_location,
+    location_matches,
+    query_match_score,
+    suggest_company_domain,
+)
 from .services.automation import (
     run_worldwide_employer_discovery,
     poll_and_age_vacancies, apply_hiring_intent_decay,
@@ -796,6 +802,7 @@ class EmployerDiscoveryHubView(StaffRequiredMixin, TemplateView):
 
         # Preset query buttons across sectors
         ctx['preset_queries'] = [
+            "AI Automation & Workflow Platforms",
             "Revenue Cycle Management Companies",
             "Medical Billing Services Hiring Coders",
             "Software Development & Cloud Engineering",
@@ -803,7 +810,6 @@ class EmployerDiscoveryHubView(StaffRequiredMixin, TemplateView):
             "Cybersecurity & SOC Operations",
             "IT Helpdesk & Remote Technical Support",
             "Fintech & Outsourced Accounting Services",
-            "Texas Medical Billing & IT Services"
         ]
 
         # Standard showcase employers matching the exact user design layout
@@ -902,10 +908,19 @@ class EmployerDiscoveryHubView(StaffRequiredMixin, TemplateView):
         }
         vertical_labels = dict(EmployerLead.IndustryVertical.choices)
 
+        service_vertical_map = {
+            'BILLING_CODING': [EmployerLead.IndustryVertical.MEDICAL_BILLING, EmployerLead.IndustryVertical.MEDICAL_CODING],
+            'CLAIMS_RCM': [EmployerLead.IndustryVertical.RCM_SERVICES, EmployerLead.IndustryVertical.HEALTHCARE_BPO],
+            'SOFTWARE_CLOUD': [EmployerLead.IndustryVertical.IT_SOFTWARE_DEV, EmployerLead.IndustryVertical.IT_CLOUD_DEVOPS],
+            'CYBER_DATA': [EmployerLead.IndustryVertical.IT_CYBERSECURITY, EmployerLead.IndustryVertical.IT_DATA_AI, EmployerLead.IndustryVertical.IT_HELPDESK_SUPPORT, EmployerLead.IndustryVertical.IT_QA_TESTING],
+            'FINANCE_ACCOUNTING': [EmployerLead.IndustryVertical.FINANCE_ACCOUNTING, EmployerLead.IndustryVertical.BUSINESS_BPO],
+        }
+
         table_records = []
         if query:
             source_filter = None if source == 'ALL' else source
             effective_loc = 'Worldwide' if is_worldwide_location(country) else country
+            query_tokens = extract_search_tokens(query)
             raw_results = search_all_connectors(
                 query=query,
                 location=effective_loc,
@@ -913,11 +928,48 @@ class EmployerDiscoveryHubView(StaffRequiredMixin, TemplateView):
                 source_key=source_filter
             )
 
-            # Optionally narrow live results by chosen vertical if matching records exist
+            # Enforce strict sector/service filters when selected (never revert to unrelated industries)
             if business_type and business_type != 'ALL':
-                filtered_raw = [r for r in raw_results if r.get('industry_vertical') == business_type]
-                if filtered_raw:
-                    raw_results = filtered_raw
+                raw_results = [r for r in raw_results if r.get('industry_vertical') == business_type]
+            if services in service_vertical_map:
+                raw_results = [r for r in raw_results if r.get('industry_vertical') in service_vertical_map[services]]
+
+            # Also match existing tracked DB employers relevant to the exact keyword search
+            seen_result_domains = {r.get('domain', '').lower() for r in raw_results if r.get('domain')}
+            if source in ('ALL', 'GOOGLE_SEARCH', 'WEB_SEARCH', 'DISCOVERY_ENGINE'):
+                db_match_qs = EmployerLead.objects.prefetch_related('contacts', 'vacancies').all()
+                if business_type and business_type != 'ALL':
+                    db_match_qs = db_match_qs.filter(industry_vertical=business_type)
+                if services in service_vertical_map:
+                    db_match_qs = db_match_qs.filter(industry_vertical__in=service_vertical_map[services])
+                if not is_worldwide_location(country):
+                    db_match_qs = db_match_qs.filter(country__icontains=country)
+                for lead in db_match_qs:
+                    dom = (lead.domain or '').lower()
+                    if dom and dom in seen_result_domains:
+                        continue
+                    vac_titles = ' '.join(v.job_title for v in lead.vacancies.all())
+                    lead_text = f"{lead.company_name} {dom} {lead.notes} {lead.get_industry_vertical_display()} {vac_titles}"
+                    rel_score = query_match_score(lead_text, query_tokens, full_query=query)
+                    if query_tokens and rel_score == 0:
+                        continue
+                    if dom:
+                        seen_result_domains.add(dom)
+                    raw_results.append({
+                        'company_name': lead.company_name,
+                        'domain': dom or 'company.example',
+                        'website': lead.website or f"https://{dom}",
+                        'careers_url': lead.careers_url,
+                        'city': lead.city,
+                        'country': lead.country or effective_loc,
+                        'industry_vertical': lead.industry_vertical,
+                        'phone': lead.display_phone,
+                        'contact_email': lead.display_email,
+                        'social_links': lead.social_links if isinstance(lead.social_links, dict) else {},
+                        'source': lead.source,
+                        'snippet': lead.notes,
+                        'relevance_score': rel_score,
+                    })
 
             domains = [r['domain'] for r in raw_results if r.get('domain')]
             existing_map = {
@@ -925,11 +977,10 @@ class EmployerDiscoveryHubView(StaffRequiredMixin, TemplateView):
                 for lead in EmployerLead.objects.filter(domain__in=domains).prefetch_related('contacts', 'vacancies')
             }
 
-            relevance_pool = [96, 92, 89, 87, 83, 80, 78, 75]
-            for idx, r in enumerate(raw_results):
+            for r in raw_results:
                 ex = existing_map.get(r.get('domain', '').lower())
-                v_code = ex.industry_vertical if ex else r.get('industry_vertical', EmployerLead.IndustryVertical.RCM_SERVICES)
-                rel = ex.talent_fit_score if (ex and ex.talent_fit_score > 0) else relevance_pool[idx % len(relevance_pool)]
+                v_code = ex.industry_vertical if ex else r.get('industry_vertical', EmployerLead.IndustryVertical.IT_DATA_AI)
+                rel = int(ex.talent_fit_score) if (ex and ex.talent_fit_score > 0) else int(r.get('relevance_score') or 85)
                 status = (
                     'Qualified' if (ex and ex.status == EmployerLead.Status.QUALIFIED) or rel >= 90
                     else ('Review' if ex else 'New')
@@ -960,6 +1011,7 @@ class EmployerDiscoveryHubView(StaffRequiredMixin, TemplateView):
                     'country': ex.country if ex else r.get('country', effective_loc),
                     'industry_vertical': v_code,
                 })
+            table_records.sort(key=lambda item: (-item.get('relevance', 0), item.get('company_name', '').lower()))
         else:
             # Show tracked DB leads matching filters, plus surface untracked worldwide prospects ready for 1-click import/scrape
             db_leads_qs = EmployerLead.objects.prefetch_related('contacts', 'vacancies').all()
@@ -970,13 +1022,6 @@ class EmployerDiscoveryHubView(StaffRequiredMixin, TemplateView):
             if source and source != 'ALL':
                 db_leads_qs = db_leads_qs.filter(source=source)
 
-            service_vertical_map = {
-                'BILLING_CODING': [EmployerLead.IndustryVertical.MEDICAL_BILLING, EmployerLead.IndustryVertical.MEDICAL_CODING],
-                'CLAIMS_RCM': [EmployerLead.IndustryVertical.RCM_SERVICES, EmployerLead.IndustryVertical.HEALTHCARE_BPO],
-                'SOFTWARE_CLOUD': [EmployerLead.IndustryVertical.IT_SOFTWARE_DEV, EmployerLead.IndustryVertical.IT_CLOUD_DEVOPS],
-                'CYBER_DATA': [EmployerLead.IndustryVertical.IT_CYBERSECURITY, EmployerLead.IndustryVertical.IT_DATA_AI, EmployerLead.IndustryVertical.IT_HELPDESK_SUPPORT, EmployerLead.IndustryVertical.IT_QA_TESTING],
-                'FINANCE_ACCOUNTING': [EmployerLead.IndustryVertical.FINANCE_ACCOUNTING, EmployerLead.IndustryVertical.BUSINESS_BPO],
-            }
             if services in service_vertical_map:
                 db_leads_qs = db_leads_qs.filter(industry_vertical__in=service_vertical_map[services])
 
@@ -2083,6 +2128,28 @@ class OutreachQueueView(StaffRequiredMixin, ListView):
         return context
 
 
+class OutreachDetailView(StaffRequiredMixin, DetailView):
+    """
+    Dedicated review, edit, approval, and reply tracking page for a single OutreachMessage.
+    Opened when a staff user clicks an outreach row in the condensed Outreach Queue table.
+    """
+    model = OutreachMessage
+    template_name = 'growth_os/outreach_detail.html'
+    context_object_name = 'msg'
+
+    def get_queryset(self):
+        return OutreachMessage.objects.select_related('lead', 'contact', 'approved_by')
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ai_cfg = _get_outreach_ai_config()
+        ctx['default_sender_email'] = ai_cfg['default_sender_email']
+        ctx['openrouter_configured'] = ai_cfg['openrouter_configured']
+        ctx['openrouter_model'] = ai_cfg['openrouter_model']
+        ctx['openrouter_admin_url'] = ai_cfg['openrouter_admin_url']
+        return ctx
+
+
 def _get_outreach_ai_config() -> dict:
     """Reads live OpenRouter AI and sender configuration from the Control Panel (GrowthOSAIConfig)."""
     cfg = GrowthOSAIConfig.get_active()
@@ -2305,7 +2372,11 @@ class OutreachSaveDraftView(StaffRequiredMixin, View):
             })
 
         messages.success(request, f"Saved changes to outreach draft for {outreach.lead.company_name}.")
-        next_url = payload.get('next') or reverse('growth_os:outreach_queue')
+        next_url = (
+            payload.get('save_next')
+            or payload.get('next')
+            or reverse('growth_os:outreach_detail', kwargs={'pk': outreach.id})
+        )
         return redirect(next_url)
 
 
@@ -2362,7 +2433,7 @@ class OutreachApproveSendView(StaffRequiredMixin, View):
                 if is_ajax:
                     return JsonResponse({'success': False, 'error': str(val_err)}, status=400)
                 messages.error(request, str(val_err))
-                next_url = payload.get('next') or reverse('growth_os:outreach_queue')
+                next_url = payload.get('error_next') or payload.get('next') or reverse('growth_os:outreach_queue')
                 return redirect(next_url)
             except Exception as mail_err:
                 err_msg = f"Email delivery failed: {mail_err}"
@@ -2372,7 +2443,7 @@ class OutreachApproveSendView(StaffRequiredMixin, View):
                 if is_ajax:
                     return JsonResponse({'success': False, 'error': err_msg}, status=502)
                 messages.error(request, err_msg)
-                next_url = payload.get('next') or reverse('growth_os:outreach_queue')
+                next_url = payload.get('error_next') or payload.get('next') or reverse('growth_os:outreach_queue')
                 return redirect(next_url)
 
         if not was_already_sent:
@@ -2864,6 +2935,8 @@ class PipelineKanbanView(StaffRequiredMixin, TemplateView):
         ctx.update(board_data)
         ctx['sectors'] = EmployerLead.IndustryVertical.choices
         ctx['priorities'] = CRMOpportunity.Priority.choices
+        ctx['all_pipeline_stages'] = CRMOpportunity.Stage.choices
+        ctx['pipeline_leads'] = EmployerLead.objects.select_related('crm_opportunity').order_by('company_name')
         ctx['staff_list'] = User.objects.filter(role__in=[User.Role.STAFF, User.Role.ADMIN]).order_by('first_name', 'username')
         ctx['current_sector'] = sector
         ctx['current_priority'] = priority
@@ -3282,6 +3355,130 @@ class PipelineUpdateStageAjaxView(StaffRequiredMixin, View):
             })
         except Exception as e:
             return JsonResponse({'success': False, 'error': str(e)}, status=500)
+
+
+class PipelineAddOrMoveEmployerView(StaffRequiredMixin, View):
+    """
+    Allows admins to manually assign an existing employer or add a new employer
+    directly to any pipeline stage (e.g. '5. Contacted' after sending an off-platform
+    LinkedIn DM, call, or direct email outside Kodafriq).
+    """
+    OFF_PLATFORM_MAP = {
+        'LINKEDIN_OUTREACH': (CRMActivity.ActivityType.EMAIL_SENT, 'Off-Platform LinkedIn Outreach Sent'),
+        'DIRECT_EMAIL': (CRMActivity.ActivityType.EMAIL_SENT, 'Off-Platform Direct Email Sent'),
+        'PHONE_CALL': (CRMActivity.ActivityType.CALL, 'Off-Platform Phone / WhatsApp Call'),
+        'DISCOVERY_MEETING': (CRMActivity.ActivityType.MEETING, 'Off-Platform Discovery Meeting Held'),
+        'NOTE': (CRMActivity.ActivityType.NOTE, 'Manual Pipeline Placement Note'),
+    }
+
+    def post(self, request):
+        lead_mode = (request.POST.get('lead_mode') or 'existing').strip().lower()
+        target_stage = (request.POST.get('stage') or '').strip()
+        contact_channel = (request.POST.get('contact_channel') or 'STAGE_ONLY').strip().upper()
+        notes = (request.POST.get('notes') or '').strip()
+        raw_deal = (request.POST.get('estimated_monthly_deal_value') or '').strip()
+        raw_followup = (request.POST.get('next_follow_up_date') or '').strip()
+
+        if target_stage not in CRMOpportunity.Stage.values:
+            messages.error(request, "Please select a valid pipeline stage.")
+            return redirect('growth_os:pipeline_kanban')
+
+        lead = None
+        if lead_mode == 'new':
+            company_name = (request.POST.get('company_name') or '').strip()
+            if not company_name:
+                messages.error(request, "Company name is required when adding a new employer.")
+                return redirect('growth_os:pipeline_kanban')
+
+            raw_domain = (request.POST.get('domain') or '').strip()
+            raw_website = (request.POST.get('website') or '').strip()
+            domain = normalize_company_domain(raw_domain or raw_website)
+            if not domain or '.' not in domain:
+                domain = suggest_company_domain(company_name) or (
+                    re.sub(r'[^a-z0-9]', '', company_name.lower()) + '.com'
+                )
+
+            website = raw_website if raw_website.startswith(('http://', 'https://')) else (
+                f"https://{raw_website}" if raw_website else f"https://{domain}"
+            )
+            country = (request.POST.get('country') or '').strip() or 'Worldwide'
+            vertical = (request.POST.get('industry_vertical') or '').strip()
+            if vertical not in EmployerLead.IndustryVertical.values:
+                vertical = EmployerLead.IndustryVertical.IT_SOFTWARE_DEV
+
+            lead, created = EmployerLead.objects.get_or_create(
+                domain=domain,
+                defaults={
+                    'company_name': company_name,
+                    'website': website,
+                    'country': country[:100],
+                    'industry_vertical': vertical,
+                    'source': EmployerLead.Source.MANUAL_IMPORT,
+                    'status': EmployerLead.Status.IN_PIPELINE,
+                    'assigned_staff': request.user,
+                    'notes': notes,
+                }
+            )
+            if not created and notes and not lead.notes:
+                lead.notes = notes
+                lead.save(update_fields=['notes'])
+
+            contact_name = (request.POST.get('contact_name') or '').strip()
+            contact_email = (request.POST.get('contact_email') or '').strip()
+            if contact_name or contact_email:
+                LeadContact.objects.get_or_create(
+                    lead=lead,
+                    full_name=contact_name or (contact_email.split('@')[0].title() if contact_email else 'Decision Maker'),
+                    defaults={
+                        'email': contact_email,
+                        'is_primary': not lead.contacts.filter(is_primary=True).exists(),
+                    }
+                )
+        else:
+            lead_id = (request.POST.get('lead_id') or '').strip()
+            if not lead_id:
+                messages.error(request, "Please select an employer lead or choose '+ Add New Employer'.")
+                return redirect('growth_os:pipeline_kanban')
+            lead = get_object_or_404(EmployerLead, id=lead_id)
+
+        opp, _ = CRMOpportunity.objects.get_or_create(lead=lead)
+
+        update_fields = []
+        if raw_deal:
+            try:
+                deal_val = Decimal(raw_deal)
+                if deal_val >= 0:
+                    opp.estimated_monthly_deal_value = deal_val
+                    update_fields.append('estimated_monthly_deal_value')
+            except Exception:
+                pass
+        if raw_followup:
+            try:
+                from datetime import date as dt_date
+                opp.next_follow_up_date = dt_date.fromisoformat(raw_followup)
+                update_fields.append('next_follow_up_date')
+            except ValueError:
+                pass
+        if update_fields:
+            opp.save(update_fields=update_fields + ['updated_at'])
+
+        transition_note = notes or f"Manually placed in '{dict(CRMOpportunity.Stage.choices).get(target_stage, target_stage)}'."
+        transition_opportunity_stage(opp, target_stage, performed_by=request.user, notes=transition_note)
+
+        if contact_channel in self.OFF_PLATFORM_MAP:
+            act_type, act_summary = self.OFF_PLATFORM_MAP[contact_channel]
+            CRMActivity.objects.create(
+                lead=lead,
+                activity_type=act_type,
+                summary=act_summary,
+                details=notes or f"Recorded outside Kodafriq by {request.user.get_full_name() or request.user.username}.",
+                performed_by=request.user,
+            )
+
+        primary_codes = {m['code'] for m in PipelineKanbanView.PRIMARY_STAGE_META}
+        view_param = '&view=all' if target_stage not in primary_codes else ''
+        messages.success(request, f"{lead.company_name} placed into '{opp.get_stage_display()}'.")
+        return redirect(f"{reverse('growth_os:pipeline_kanban')}?selected={opp.id}{view_param}")
 
 
 class LeadConvertView(StaffRequiredMixin, View):

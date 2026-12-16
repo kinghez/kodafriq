@@ -87,19 +87,111 @@ def classify_industry_vertical(text: str, default: str = EmployerLead.IndustryVe
         return EmployerLead.IndustryVertical.IT_CYBERSECURITY
     if any(w in lower for w in ['devops', 'sre', 'site reliability', 'cloud', 'aws', 'azure', 'gcp', 'kubernetes', 'terraform', 'platform engineer']):
         return EmployerLead.IndustryVertical.IT_CLOUD_DEVOPS
-    if any(w in lower for w in ['data engineer', 'data scientist', 'machine learning', 'artificial intelligence', 'analytics', 'snowflake', 'power bi', 'tableau']):
+    if (
+        re.search(r'(?<![a-z0-9])(ai|ml|llm|rpa|genai|rag)(?![a-z0-9])', lower)
+        or any(w in lower for w in [
+            'ai automation', 'workflow automation', 'artificial intelligence', 'machine learning',
+            'generative ai', 'agentic', 'langchain', 'openai', 'data engineer', 'data scientist',
+            'analytics', 'snowflake', 'power bi', 'tableau', 'process mining'
+        ])
+    ):
         return EmployerLead.IndustryVertical.IT_DATA_AI
     if any(w in lower for w in ['qa ', 'quality assurance', 'software test', 'automation test', 'sdet']):
         return EmployerLead.IndustryVertical.IT_QA_TESTING
     if any(w in lower for w in ['it support', 'helpdesk', 'sysadmin', 'systems admin', 'technical support']):
         return EmployerLead.IndustryVertical.IT_HELPDESK_SUPPORT
-    if any(w in lower for w in ['software', 'developer', 'engineer', 'frontend', 'backend', 'fullstack', 'python', 'react', 'node', 'java', 'django', 'flutter', 'saas', 'fintech']):
+    if any(w in lower for w in ['software', 'developer', 'engineer', 'frontend', 'backend', 'fullstack', 'python', 'react', 'node', 'java', 'django', 'flutter', 'saas', 'fintech', 'automation']):
         return EmployerLead.IndustryVertical.IT_SOFTWARE_DEV
     if any(w in lower for w in ['accountant', 'accounting', 'bookkeep', 'finance', 'financial', 'cpa', 'acca', 'payroll', 'audit', 'controller', 'ifrs', 'gaap']):
         return EmployerLead.IndustryVertical.FINANCE_ACCOUNTING
     if any(w in lower for w in ['customer support', 'customer success', 'bpo', 'support specialist', 'client operations']):
         return EmployerLead.IndustryVertical.BUSINESS_BPO
     return default
+
+
+IMPORTANT_SHORT_TOKENS = {'ai', 'ml', 'qa', 'it', 'hr', 'bi', 'ar', 'ui', 'ux', 'go', 'tx', 'uk', 'us', 'ny', 'ca', 'fl'}
+SEARCH_STOPWORDS = {
+    'and', 'the', 'for', 'with', 'all', 'global', 'worldwide', 'anywhere',
+    'company', 'companies', 'firm', 'firms', 'organization', 'organizations',
+    'services', 'service', 'solutions', 'solution', 'jobs', 'hiring', 'remote',
+}
+SEARCH_TOKEN_SYNONYMS = {
+    'ai': ('ai', 'artificial intelligence', 'machine learning', 'ml', 'llm', 'generative ai', 'genai', 'agentic', 'openai', 'langchain', 'rag'),
+    'automation': ('automation', 'automate', 'automated', 'workflow', 'workflows', 'rpa', 'orchestration', 'robotic process', 'zapier', 'n8n', 'uipath'),
+    'rcm': ('rcm', 'revenue cycle'),
+    'billing': ('billing', 'biller', 'claims', 'accounts receivable'),
+    'coder': ('coder', 'coders', 'coding', 'icd-10', 'cpt'),
+    'coders': ('coder', 'coders', 'coding', 'icd-10', 'cpt'),
+    'coding': ('coding', 'coder', 'coders', 'icd-10', 'cpt'),
+    'texas': ('texas', 'tx'),
+    'tx': ('tx', 'texas'),
+    'california': ('california', 'ca'),
+    'florida': ('florida', 'fl'),
+    'uk': ('uk', 'united kingdom', 'london', 'manchester'),
+}
+
+
+def extract_search_tokens(query: str) -> list[str]:
+    """Extracts meaningful keywords including 2-letter industry acronyms like AI/ML/QA/IT."""
+    raw_parts = re.split(r'[\s,/|&]+', (query or '').lower())
+    tokens = []
+    seen = set()
+    for part in raw_parts:
+        tok = re.sub(r'^[^a-z0-9+#]+|[^a-z0-9+#]+$', '', part)
+        if not tok or tok in SEARCH_STOPWORDS:
+            continue
+        if len(tok) < 3 and tok not in IMPORTANT_SHORT_TOKENS:
+            continue
+        if tok not in seen:
+            seen.add(tok)
+            tokens.append(tok)
+    return tokens
+
+
+def _token_matches_text(token: str, lower_text: str) -> bool:
+    variants = SEARCH_TOKEN_SYNONYMS.get(token, (token,))
+    for v in variants:
+        if len(v) <= 3:
+            if re.search(r'(?<![a-z0-9])' + re.escape(v) + r'(?![a-z0-9])', lower_text):
+                return True
+        elif ' ' in v:
+            if v in lower_text:
+                return True
+        else:
+            if v in lower_text:
+                return True
+    return False
+
+
+def query_match_score(searchable_text: str, tokens: list[str], full_query: str = '') -> int:
+    """
+    Computes strict relevance score (0 means irrelevant and MUST be excluded).
+    Requires all tokens for concise 1-2 keyword queries (e.g. 'ai automation',
+    'billing Texas') and at least half of tokens for longer queries.
+    """
+    if not tokens:
+        return 75
+    lower = (searchable_text or '').lower()
+    if not lower.strip():
+        return 0
+
+    hits = sum(1 for tok in tokens if _token_matches_text(tok, lower))
+    if len(tokens) <= 2:
+        min_required = len(tokens)
+    else:
+        min_required = max(2, (len(tokens) + 1) // 2)
+
+    if hits < min_required:
+        return 0
+
+    score = 72 + round((hits / len(tokens)) * 20)
+    clean_q = ' '.join(tokens)
+    raw_q = (full_query or '').strip().lower()
+    if raw_q and raw_q in lower:
+        score += 7
+    elif clean_q and clean_q in lower:
+        score += 5
+    return min(99, score)
 
 
 def extract_company_website_from_html(html_text: str, company_name: str = '') -> tuple[str, str]:
@@ -201,4 +293,5 @@ class BaseSourcingConnector(ABC):
             'phone': (raw.get('phone') or '').strip(),
             'contact_email': (raw.get('contact_email') or '').strip(),
             'social_links': raw.get('social_links') or {},
+            'relevance_score': int(raw.get('relevance_score') or 85),
         }

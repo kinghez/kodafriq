@@ -778,17 +778,6 @@
             <span style="display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #10b981;"></span>
             <span>Last updated: {{ last_updated_display }}</span>
         </div>
-
-        <a href="{% url 'dashboard:notifications' %}" title="Notifications" style="position: relative; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; background: #ffffff; border: 1px solid #e2e8f0; color: #64748b; text-decoration: none;">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
-            {% if unread_notifications_count > 0 %}
-            <span style="position: absolute; top: -2px; right: -2px; background: #ef4444; color: #ffffff; font-size: 0.62rem; font-weight: 800; width: 15px; height: 15px; border-radius: 50%; display: flex; align-items: center; justify-content: center; border: 2px solid #ffffff;">{{ unread_notifications_count }}</span>
-            {% endif %}
-        </a>
-
-        <div style="width: 32px; height: 32px; border-radius: 50%; background: linear-gradient(135deg, #4f46e5 0%, #3b82f6 100%); color: #ffffff; font-size: 0.78rem; font-weight: 700; display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);">
-            {{ user_initials }}
-        </div>
     </div>
 </div>
 {% endblock %}
@@ -900,6 +889,9 @@
             </div>
 
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <button type="button" class="crm-btn-green" style="width: auto; padding: 7px 14px; font-size: 0.82rem;" onclick="openManualPipelineModal()">
+                    <span>+ Add / Move Employer</span>
+                </button>
                 <button type="button" class="crm-btn-outline" onclick="toggleExtendedPipeline()" id="btnViewPipeline">
                     <span id="viewPipelineText">{% if show_all_stages %}Compact View{% else %}View Pipeline{% endif %}</span>
                     <span>&rarr;</span>
@@ -937,7 +929,11 @@
                 <div class="crm-stage-col crm-kanban-lane" data-stage-code="{{ col.code }}" id="lane-{{ col.code }}">
                     <div class="crm-stage-col-head" style="background: {{ col.header_bg }}; color: {{ col.header_color }};">
                         <span>{{ col.short_label }}</span>
-                        <span class="crm-stage-count-badge" id="count-{{ col.code }}">{{ col.count }}</span>
+                        <div style="display: inline-flex; align-items: center; gap: 6px;">
+                            <button type="button" onclick="openManualPipelineModal('{{ col.code }}')" title="Add or move an employer directly to {{ col.short_label }}"
+                                style="width: 20px; height: 20px; border-radius: 50%; border: 1px solid currentColor; background: rgba(255,255,255,0.65); color: inherit; font-weight: 800; font-size: 0.78rem; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0;">+</button>
+                            <span class="crm-stage-count-badge" id="count-{{ col.code }}">{{ col.count }}</span>
+                        </div>
                     </div>
 
                     <div class="crm-stage-cards crm-lane-cards" data-stage-code="{{ col.code }}">
@@ -968,6 +964,7 @@
                             </button>
                             <div class="crm-kebab-menu" id="menu-{{ opp.id }}">
                                 <button type="button" onclick="selectOpportunityCard('{{ opp.id }}'); closeAllMenus();">Inspect in Workbench</button>
+                                <button type="button" onclick="openManualPipelineModal('{{ opp.stage }}', '{{ opp.lead.id }}'); closeAllMenus();">Move Stage / Log Contact</button>
                                 <button type="button" onclick="openActivityModal('{{ opp.lead.id }}', '{{ opp.lead.company_name|escapejs }}'); closeAllMenus();">Log Activity / Task</button>
                                 <a href="{% url 'growth_os:lead_detail' opp.lead.id %}">Open Full Dossier</a>
                                 {% if not opp.lead.converted_employer_profile %}
@@ -998,7 +995,11 @@
             <div class="crm-stage-col crm-kanban-lane" data-stage-code="{{ col.code }}" id="lane-{{ col.code }}">
                 <div class="crm-stage-col-head" style="{% if col.is_won %}background: #d1fae5; color: #047857;{% elif col.is_lost %}background: #fee2e2; color: #b91c1c;{% else %}background: #f1f5f9; color: #1e293b;{% endif %}">
                     <span>{{ col.label }}</span>
-                    <span class="crm-stage-count-badge" id="count-{{ col.code }}">{{ col.count }}</span>
+                    <div style="display: inline-flex; align-items: center; gap: 6px;">
+                        <button type="button" onclick="openManualPipelineModal('{{ col.code }}')" title="Add or move an employer directly to {{ col.label }}"
+                            style="width: 20px; height: 20px; border-radius: 50%; border: 1px solid currentColor; background: rgba(255,255,255,0.65); color: inherit; font-weight: 800; font-size: 0.78rem; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0;">+</button>
+                        <span class="crm-stage-count-badge" id="count-{{ col.code }}">{{ col.count }}</span>
+                    </div>
                 </div>
                 <div class="crm-stage-cards crm-lane-cards" data-stage-code="{{ col.code }}">
                     {% for opp in col.opportunities %}
@@ -1017,6 +1018,7 @@
                         <button type="button" class="crm-kebab-btn" onclick="toggleCardMenu('menu-ext-{{ opp.id }}', event)">&#8942;</button>
                         <div class="crm-kebab-menu" id="menu-ext-{{ opp.id }}">
                             <button type="button" onclick="selectOpportunityCard('{{ opp.id }}'); closeAllMenus();">Inspect in Workbench</button>
+                            <button type="button" onclick="openManualPipelineModal('{{ opp.stage }}', '{{ opp.lead.id }}'); closeAllMenus();">Move Stage / Log Contact</button>
                             <button type="button" onclick="openActivityModal('{{ opp.lead.id }}', '{{ opp.lead.company_name|escapejs }}'); closeAllMenus();">Log Activity / Task</button>
                             <a href="{% url 'growth_os:lead_detail' opp.lead.id %}">Open Full Dossier</a>
                             {% if not opp.lead.converted_employer_profile %}
@@ -1183,6 +1185,7 @@
                     </button>
                     <div class="crm-dropdown-menu" id="moreActionsMenu">
                         <a id="wbLinkDossier" href="{{ selected_opp.detail_url }}">Open Full Employer Dossier</a>
+                        <button type="button" onclick="openManualPipelineModal(crmOppData[selectedOppId] ? crmOppData[selectedOppId].stage : '', crmOppData[selectedOppId] ? crmOppData[selectedOppId].lead_id : ''); closeAllMenus();">Move Pipeline Stage / Off-Platform Contact</button>
                         <button type="button" id="wbBtnLogAct" onclick="openActivityModal('{{ selected_opp.lead_id }}', '{{ selected_opp.company_name|escapejs }}'); closeAllMenus();">Log Call / Meeting / Note</button>
                         <a id="wbLinkConvert" href="{{ selected_opp.convert_url }}" style="color: #059669;">Convert to Active Employer</a>
                     </div>
@@ -1393,6 +1396,124 @@
             <div style="display: flex; justify-content: flex-end; gap: 10px;">
                 <button type="button" class="crm-btn-outline" onclick="closeActivityModal()">Cancel</button>
                 <button type="submit" class="crm-btn-green" style="width: auto; padding: 8px 18px;">Save Activity</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Manual Pipeline Stage Assignment & Off-Platform Contact Modal -->
+<div class="crm-modal-overlay" id="manualPipelineModal">
+    <div class="crm-modal-box" style="max-width: 600px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px;">
+            <div>
+                <h3 style="margin: 0; font-size: 1.08rem; font-weight: 800; color: #0f172a;">Add or Move Employer in Pipeline</h3>
+                <div style="font-size: 0.78rem; color: #64748b; margin-top: 2px;">Manually place any employer into a stage or record off-platform LinkedIn / call outreach.</div>
+            </div>
+            <button type="button" onclick="closeManualPipelineModal()" style="background: none; border: none; font-size: 1.35rem; cursor: pointer; color: #64748b;">&times;</button>
+        </div>
+
+        <form method="post" action="{% url 'growth_os:pipeline_assign_stage' %}" id="manualPipelineForm">
+            {% csrf_token %}
+            <input type="hidden" name="lead_mode" id="mpLeadMode" value="existing">
+
+            <!-- Mode Toggle -->
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; background: #f1f5f9; padding: 4px; border-radius: 9px; margin-bottom: 14px;">
+                <button type="button" id="mpTabExisting" onclick="switchManualLeadMode('existing')"
+                    style="padding: 7px 10px; border: none; border-radius: 7px; font-size: 0.8rem; font-weight: 700; background: #ffffff; color: #0f172a; box-shadow: 0 1px 2px rgba(0,0,0,0.06); cursor: pointer;">
+                    Select Existing Employer
+                </button>
+                <button type="button" id="mpTabNew" onclick="switchManualLeadMode('new')"
+                    style="padding: 7px 10px; border: none; border-radius: 7px; font-size: 0.8rem; font-weight: 700; background: transparent; color: #64748b; cursor: pointer;">
+                    + Add New Employer
+                </button>
+            </div>
+
+            <!-- Panel A: Existing Employer -->
+            <div id="mpExistingPanel" style="margin-bottom: 12px;">
+                <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Find Employer Lead</label>
+                <input type="text" id="mpLeadSearch" oninput="filterPipelineLeadOptions()" placeholder="Type company name or domain to filter..."
+                    class="crm-filter-control" style="width: 100%; margin-bottom: 6px;">
+                <select name="lead_id" id="mpLeadSelect" class="crm-filter-control" style="width: 100%;">
+                    <option value="">-- Choose an employer --</option>
+                    {% for pl in pipeline_leads %}
+                    <option value="{{ pl.id }}" data-search="{{ pl.company_name|lower }} {{ pl.domain|lower }}">{{ pl.company_name }} ({{ pl.domain|default:"no domain" }}{% if pl.crm_opportunity %} &bull; {{ pl.crm_opportunity.get_stage_display }}{% endif %})</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Panel B: Create New Employer -->
+            <div id="mpNewPanel" style="display: none; margin-bottom: 12px;">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 10px;">
+                    <div>
+                        <label style="display: block; font-size: 0.76rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Company Name *</label>
+                        <input type="text" name="company_name" id="mpCompanyName" placeholder="e.g. Acme AI Labs" class="crm-filter-control" style="width: 100%;">
+                    </div>
+                    <div>
+                        <label style="display: block; font-size: 0.76rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Domain or Website</label>
+                        <input type="text" name="domain" placeholder="e.g. acme-ai.com" class="crm-filter-control" style="width: 100%;">
+                    </div>
+                </div>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px;">
+                    <div>
+                        <label style="display: block; font-size: 0.76rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Country</label>
+                        <input type="text" name="country" value="Worldwide" class="crm-filter-control" style="width: 100%;">
+                    </div>
+                    <div>
+                        <label style="display: block; font-size: 0.76rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Sector</label>
+                        <select name="industry_vertical" class="crm-filter-control" style="width: 100%;">
+                            {% for code, label in sectors %}
+                            <option value="{{ code }}">{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div>
+                        <label style="display: block; font-size: 0.76rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Contact Email (Optional)</label>
+                        <input type="email" name="contact_email" placeholder="hr@company.com" class="crm-filter-control" style="width: 100%;">
+                    </div>
+                </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 12px;">
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Target Pipeline Stage *</label>
+                    <select name="stage" id="mpTargetStage" class="crm-filter-control" style="width: 100%;" required>
+                        {% for s_code, s_label in all_pipeline_stages %}
+                        <option value="{{ s_code }}">{{ s_label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Off-Platform Contact Log</label>
+                    <select name="contact_channel" id="mpContactChannel" class="crm-filter-control" style="width: 100%;">
+                        <option value="STAGE_ONLY">Stage Change Only</option>
+                        <option value="LINKEDIN_OUTREACH">LinkedIn Message Sent (Outside Platform)</option>
+                        <option value="DIRECT_EMAIL">Direct Email Sent (Outside Platform)</option>
+                        <option value="PHONE_CALL">Phone / WhatsApp Call</option>
+                        <option value="DISCOVERY_MEETING">Discovery Meeting Held</option>
+                        <option value="NOTE">Manual Pipeline Note</option>
+                    </select>
+                </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 12px;">
+                <div>
+                    <label style="display: block; font-size: 0.76rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Est. Deal Value (USD/mo, Optional)</label>
+                    <input type="number" name="estimated_monthly_deal_value" step="100" min="0" placeholder="e.g. 4500" class="crm-filter-control" style="width: 100%;">
+                </div>
+                <div>
+                    <label style="display: block; font-size: 0.76rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Next Follow-Up Date (Optional)</label>
+                    <input type="date" name="next_follow_up_date" class="crm-filter-control" style="width: 100%;">
+                </div>
+            </div>
+
+            <div style="margin-bottom: 16px;">
+                <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #334155; margin-bottom: 4px;">Outreach / Stage Notes</label>
+                <textarea name="notes" id="mpNotes" rows="3" class="crm-filter-control" style="width: 100%; font-family: inherit;" placeholder="e.g. Sent LinkedIn DM to Head of Engineering outside GrowthOS regarding AI automation shortlist..."></textarea>
+            </div>
+
+            <div style="display: flex; justify-content: flex-end; gap: 10px;">
+                <button type="button" class="crm-btn-outline" onclick="closeManualPipelineModal()">Cancel</button>
+                <button type="submit" class="crm-btn-green" style="width: auto; padding: 8px 18px;">Save to Pipeline Stage</button>
             </div>
         </form>
     </div>
@@ -2045,6 +2166,73 @@ function getCrmCookie(name) {
         if (trimmed.startsWith(name + '=')) return decodeURIComponent(trimmed.slice(name.length + 1));
     }
     return null;
+}
+
+function openManualPipelineModal(presetStage, presetLeadId) {
+    const modal = document.getElementById('manualPipelineModal');
+    const stageSel = document.getElementById('mpTargetStage');
+    const leadSel = document.getElementById('mpLeadSelect');
+    const channelSel = document.getElementById('mpContactChannel');
+    const searchEl = document.getElementById('mpLeadSearch');
+    switchManualLeadMode('existing');
+    if (searchEl) {
+        searchEl.value = '';
+        filterPipelineLeadOptions();
+    }
+    if (stageSel && presetStage) {
+        stageSel.value = presetStage;
+    } else if (stageSel && !presetStage) {
+        stageSel.value = '5_OUTREACH_SENT';
+    }
+    if (channelSel) {
+        channelSel.value = (stageSel && stageSel.value === '5_OUTREACH_SENT') ? 'LINKEDIN_OUTREACH' : 'STAGE_ONLY';
+    }
+    if (leadSel) {
+        leadSel.value = presetLeadId || '';
+    }
+    if (modal) modal.style.display = 'flex';
+}
+
+function closeManualPipelineModal() {
+    const modal = document.getElementById('manualPipelineModal');
+    if (modal) modal.style.display = 'none';
+}
+
+function switchManualLeadMode(mode) {
+    const modeInput = document.getElementById('mpLeadMode');
+    const exPanel = document.getElementById('mpExistingPanel');
+    const newPanel = document.getElementById('mpNewPanel');
+    const tabEx = document.getElementById('mpTabExisting');
+    const tabNew = document.getElementById('mpTabNew');
+    if (modeInput) modeInput.value = mode;
+    const isNew = (mode === 'new');
+    if (exPanel) exPanel.style.display = isNew ? 'none' : 'block';
+    if (newPanel) newPanel.style.display = isNew ? 'block' : 'none';
+    if (tabEx) {
+        tabEx.style.background = isNew ? 'transparent' : '#ffffff';
+        tabEx.style.color = isNew ? '#64748b' : '#0f172a';
+        tabEx.style.boxShadow = isNew ? 'none' : '0 1px 2px rgba(0,0,0,0.06)';
+    }
+    if (tabNew) {
+        tabNew.style.background = isNew ? '#ffffff' : 'transparent';
+        tabNew.style.color = isNew ? '#0f172a' : '#64748b';
+        tabNew.style.boxShadow = isNew ? '0 1px 2px rgba(0,0,0,0.06)' : 'none';
+    }
+}
+
+function filterPipelineLeadOptions() {
+    const input = document.getElementById('mpLeadSearch');
+    const sel = document.getElementById('mpLeadSelect');
+    if (!input || !sel) return;
+    const term = input.value.trim().toLowerCase();
+    for (const opt of sel.options) {
+        if (!opt.value) {
+            opt.hidden = false;
+            continue;
+        }
+        const hay = opt.getAttribute('data-search') || opt.textContent.toLowerCase();
+        opt.hidden = term ? !hay.includes(term) : false;
+    }
 }
 </script>
 {% endblock %}

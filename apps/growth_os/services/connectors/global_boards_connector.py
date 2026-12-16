@@ -16,9 +16,11 @@ from .base import (
     BaseSourcingConnector,
     classify_industry_vertical,
     extract_company_website_from_html,
+    extract_search_tokens,
     infer_country_from_location,
     is_worldwide_location,
     location_matches,
+    query_match_score,
     suggest_company_domain,
 )
 
@@ -45,17 +47,11 @@ def _safe_json_get(url: str, params: dict = None, timeout: int = 4):
 
 
 def _build_query_tokens(query: str) -> list[str]:
-    stop = {'and', 'the', 'for', 'with', 'all', 'services', 'global', 'worldwide', 'company', 'companies', 'firm', 'firms'}
-    tokens = [w.lower() for w in re.split(r'[\s,/|]+', query or '') if len(w) >= 3 and w.lower() not in stop]
-    return tokens
+    return extract_search_tokens(query)
 
 
-def _entry_relevance_score(searchable_text: str, tokens: list[str]) -> int:
-    if not tokens:
-        return 1
-    lower = searchable_text.lower()
-    hits = sum(1 for tok in tokens if tok in lower)
-    return hits
+def _entry_relevance_score(searchable_text: str, tokens: list[str], full_query: str = '') -> int:
+    return query_match_score(searchable_text, tokens, full_query=full_query)
 
 
 def _make_domain(company_name: str, description_html: str = '', apply_url: str = '') -> tuple[str, str]:
@@ -89,16 +85,19 @@ class _BaseFeedBoardConnector(BaseSourcingConnector):
                 continue
 
             searchable = f"{company_name} {entry.get('title', '')} {entry.get('category', '')} {entry.get('tags', '')} {loc_raw}"
-            rel = _entry_relevance_score(searchable, tokens)
+            rel = _entry_relevance_score(searchable, tokens, full_query=query)
             scored.append((rel, entry))
 
-        # Prefer strict keyword matches first; backfill with general global active-hiring employers when needed
-        strict = [item for rel, item in scored if rel > 0]
-        broad = [item for rel, item in scored if rel == 0]
-        ordered = strict + (broad if len(strict) < limit else [])
+        # Strictly exclude irrelevant entries whenever search keywords were given
+        if tokens:
+            scored = [(rel, item) for rel, item in scored if rel > 0]
+            scored.sort(key=lambda pair: -pair[0])
+            ordered = [(rel, item) for rel, item in scored]
+        else:
+            ordered = [(rel, item) for rel, item in scored]
 
         results = []
-        for entry in ordered:
+        for rel, entry in ordered:
             company_name = entry['company_name'].strip()
             comp_key = company_name.lower()
             if comp_key in seen_companies:
@@ -118,7 +117,7 @@ class _BaseFeedBoardConnector(BaseSourcingConnector):
                 loc_raw,
                 fallback=location if not is_worldwide_location(location) else 'Worldwide',
             )
-            vertical = classify_industry_vertical(f"{query} {title} {entry.get('category', '')} {entry.get('tags', '')}")
+            vertical = classify_industry_vertical(f"{title} {entry.get('category', '')} {entry.get('tags', '')} {query}")
 
             results.append(self.normalize_lead({
                 'company_name': company_name,
@@ -132,6 +131,7 @@ class _BaseFeedBoardConnector(BaseSourcingConnector):
                 'snippet': f"Sourced from {self.source_label}: Actively hiring '{title}' ({loc_raw}).",
                 'job_title': title,
                 'job_url': job_url,
+                'relevance_score': rel,
             }))
             if len(results) >= limit:
                 break
@@ -147,10 +147,6 @@ class RemotiveJobsConnector(_BaseFeedBoardConnector):
         search_param = ' '.join(tokens[:2]) if tokens else ''
         data = _safe_json_get('https://remotive.com/api/remote-jobs', params={'search': search_param} if search_param else None)
         jobs = data.get('jobs', []) if isinstance(data, dict) else []
-        if not jobs and search_param:
-            broad_data = _safe_json_get('https://remotive.com/api/remote-jobs', params={'limit': 50})
-            if isinstance(broad_data, dict):
-                jobs = broad_data.get('jobs', [])
 
         entries = [
             {

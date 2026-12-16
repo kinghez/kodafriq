@@ -11,8 +11,10 @@ from apps.growth_os.models import EmployerLead
 from .base import (
     BaseSourcingConnector,
     classify_industry_vertical,
+    extract_search_tokens,
     infer_country_from_location,
     is_worldwide_location,
+    query_match_score,
     suggest_company_domain,
 )
 
@@ -35,6 +37,7 @@ class LinkedInJobsConnector(BaseSourcingConnector):
         clean_q = (query or '').strip()
         if not clean_q:
             return results
+        tokens = extract_search_tokens(clean_q)
 
         headers = {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -101,6 +104,9 @@ class LinkedInJobsConnector(BaseSourcingConnector):
                         loc_text = loc_tag.get_text(strip=True) if loc_tag else target_loc
                         job_url = link_tag.get('href', '').split('?')[0] if link_tag else ''
 
+                        if tokens and query_match_score(f"{company_name} {job_title}", tokens, full_query=clean_q) == 0:
+                            continue
+
                         clean_slug = re.sub(r'[^a-zA-Z0-9]', '', company_name.lower())
                         suggested_domain = suggest_company_domain(company_name)
                         if not suggested_domain:
@@ -110,7 +116,8 @@ class LinkedInJobsConnector(BaseSourcingConnector):
                             loc_text,
                             fallback=target_loc if not is_worldwide_location(target_loc) else 'Worldwide',
                         )
-                        vertical = classify_industry_vertical(f"{clean_q} {job_title}")
+                        vertical = classify_industry_vertical(f"{job_title} {clean_q}")
+                        rel_score = query_match_score(f"{company_name} {job_title}", tokens, full_query=clean_q)
 
                         results.append(self.normalize_lead({
                             'company_name': company_name,
@@ -124,6 +131,7 @@ class LinkedInJobsConnector(BaseSourcingConnector):
                             'snippet': f"Sourced from LinkedIn Jobs: Actively recruiting '{job_title}' in {loc_text}.",
                             'job_title': job_title,
                             'job_url': job_url,
+                            'relevance_score': rel_score,
                         }))
                 except Exception:
                     continue

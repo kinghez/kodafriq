@@ -25,9 +25,11 @@ from apps.growth_os.services.matcher import compute_lead_reverse_matches
 from apps.growth_os.services.connectors.base import (
     AGGREGATOR_DOMAINS,
     classify_industry_vertical,
+    extract_search_tokens,
     infer_country_from_location,
     is_worldwide_location,
     location_matches,
+    query_match_score,
 )
 
 logger = logging.getLogger(__name__)
@@ -568,6 +570,84 @@ CURATED_WORLDWIDE_EMPLOYERS = [
         'company_size': EmployerLead.CompanySize.SIZE_501_PLUS,
         'snippet': 'Global outsourced digital customer support, healthcare BPO operations, AI operations, and trust & safety teams.'
     },
+    # --- AI & WORKFLOW AUTOMATION ---
+    {
+        'company_name': 'Zapier Inc.',
+        'domain': 'zapier.com',
+        'website': 'https://zapier.com',
+        'careers_url': 'https://zapier.com/jobs',
+        'city': 'San Francisco, CA / Remote Global',
+        'country': 'United States',
+        'industry_vertical': EmployerLead.IndustryVertical.IT_DATA_AI,
+        'company_size': EmployerLead.CompanySize.SIZE_501_PLUS,
+        'snippet': 'No-code AI automation and workflow orchestration platform connecting 7,000+ SaaS apps with AI agents and enterprise workflows.'
+    },
+    {
+        'company_name': 'n8n GmbH',
+        'domain': 'n8n.io',
+        'website': 'https://n8n.io',
+        'careers_url': 'https://n8n.io/careers',
+        'city': 'Berlin',
+        'country': 'Germany',
+        'industry_vertical': EmployerLead.IndustryVertical.IT_DATA_AI,
+        'company_size': EmployerLead.CompanySize.SIZE_51_200,
+        'snippet': 'Technical AI workflow automation platform enabling engineering teams to build multi-step AI agent pipelines and API integrations.'
+    },
+    {
+        'company_name': 'UiPath Inc.',
+        'domain': 'uipath.com',
+        'website': 'https://www.uipath.com',
+        'careers_url': 'https://www.uipath.com/company/careers',
+        'city': 'New York, NY',
+        'country': 'United States',
+        'industry_vertical': EmployerLead.IndustryVertical.IT_DATA_AI,
+        'company_size': EmployerLead.CompanySize.SIZE_501_PLUS,
+        'snippet': 'Enterprise agentic AI automation and robotic process automation (RPA) leader hiring AI engineers, solution architects, and support.'
+    },
+    {
+        'company_name': 'Automation Anywhere',
+        'domain': 'automationanywhere.com',
+        'website': 'https://www.automationanywhere.com',
+        'careers_url': 'https://www.automationanywhere.com/company/careers',
+        'city': 'San Jose, CA',
+        'country': 'United States',
+        'industry_vertical': EmployerLead.IndustryVertical.IT_DATA_AI,
+        'company_size': EmployerLead.CompanySize.SIZE_501_PLUS,
+        'snippet': 'Cloud-native intelligent AI automation and RPA platform automating complex enterprise back-office and healthcare workflows.'
+    },
+    {
+        'company_name': 'Make (Integromat)',
+        'domain': 'make.com',
+        'website': 'https://www.make.com',
+        'careers_url': 'https://www.make.com/en/careers',
+        'city': 'Prague / Remote Global',
+        'country': 'Worldwide',
+        'industry_vertical': EmployerLead.IndustryVertical.IT_DATA_AI,
+        'company_size': EmployerLead.CompanySize.SIZE_201_500,
+        'snippet': 'Visual AI automation and workflow integration platform hiring full-stack TypeScript/Python engineers and automation specialists.'
+    },
+    {
+        'company_name': 'Relevance AI',
+        'domain': 'relevanceai.com',
+        'website': 'https://relevanceai.com',
+        'careers_url': 'https://relevanceai.com/careers',
+        'city': 'Sydney / San Francisco',
+        'country': 'Australia',
+        'industry_vertical': EmployerLead.IndustryVertical.IT_DATA_AI,
+        'company_size': EmployerLead.CompanySize.SIZE_51_200,
+        'snippet': 'Enterprise AI workforce & multi-agent AI automation platform hiring backend developers, applied AI engineers, and GTM operations.'
+    },
+    {
+        'company_name': 'LangChain',
+        'domain': 'langchain.com',
+        'website': 'https://www.langchain.com',
+        'careers_url': 'https://www.langchain.com/careers',
+        'city': 'San Francisco, CA',
+        'country': 'United States',
+        'industry_vertical': EmployerLead.IndustryVertical.IT_DATA_AI,
+        'company_size': EmployerLead.CompanySize.SIZE_51_200,
+        'snippet': 'AI agent engineering, LLM observability (LangSmith), and enterprise AI automation framework hiring Python/TS engineers worldwide.'
+    },
 ]
 
 # Backward-compatible alias for existing imports
@@ -615,6 +695,7 @@ def _search_duckduckgo_web(search_q: str, query_text: str, country: str, limit: 
 
         results = []
         seen_domains = set()
+        tokens = extract_search_tokens(query_text)
         for a_tag in links:
             raw_href = a_tag.get('href', '')
             link = _unwrap_ddg_href(raw_href)
@@ -625,7 +706,6 @@ def _search_duckduckgo_web(search_q: str, query_text: str, country: str, limit: 
                 continue
             if domain in seen_domains:
                 continue
-            seen_domains.add(domain)
 
             parent_result = a_tag.find_parent(class_=re.compile(r'result'))
             snippet_tag = parent_result.select_one('.result__snippet') if parent_result else None
@@ -633,13 +713,22 @@ def _search_duckduckgo_web(search_q: str, query_text: str, country: str, limit: 
             title_text = a_tag.get_text(' ', strip=True)
             company_name = re.split(r'\s+[-|—:]\s+', title_text)[0].strip()[:120] or domain.split('.')[0].capitalize()
 
+            rel_score = query_match_score(
+                f"{company_name} {title_text} {snippet} {domain}",
+                tokens,
+                full_query=query_text,
+            )
+            if tokens and rel_score == 0:
+                continue
+
+            seen_domains.add(domain)
             parsed = urlparse(link)
             root_site = f"{parsed.scheme or 'https'}://{parsed.netloc}" if parsed.netloc else f"https://{domain}"
             inferred_country = infer_country_from_location(
                 f"{title_text} {snippet} {country}",
                 fallback=country if not is_worldwide_location(country) else 'Worldwide',
             )
-            vertical = classify_industry_vertical(f"{query_text} {title_text} {snippet}")
+            vertical = classify_industry_vertical(f"{title_text} {snippet} {query_text}")
 
             results.append({
                 'company_name': company_name,
@@ -652,6 +741,7 @@ def _search_duckduckgo_web(search_q: str, query_text: str, country: str, limit: 
                 'company_size': EmployerLead.CompanySize.SIZE_51_200,
                 'snippet': snippet or f"Discovered via live web index for '{query_text}'.",
                 'source': EmployerLead.Source.WEB_SEARCH,
+                'relevance_score': rel_score,
             })
             if len(results) >= limit:
                 break
@@ -668,6 +758,7 @@ def search_healthcare_employers(query: str, limit: int = 25, country: str = 'Wor
     employers across Healthcare, IT/Cloud/Security, Finance, and BPO.
     """
     clean_query = (query or '').strip()
+    tokens = extract_search_tokens(clean_query)
     search_q = _build_web_query(clean_query, country)
     target_country = country if not is_worldwide_location(country) else 'Worldwide'
 
@@ -696,17 +787,22 @@ def search_healthcare_employers(query: str, limit: int = 25, country: str = 'Wor
                     if domain and not any(ign in domain for ign in SEARCH_NOISE_DOMAINS):
                         snippet = item.get('snippet', '')
                         title_raw = item.get('title', '')
+                        comp_name = title_raw.split(' - ')[0].split(' | ')[0].strip()
+                        rel_score = query_match_score(f"{comp_name} {title_raw} {snippet} {domain}", tokens, full_query=clean_query)
+                        if tokens and rel_score == 0:
+                            continue
                         web_items.append({
-                            'company_name': title_raw.split(' - ')[0].split(' | ')[0].strip(),
+                            'company_name': comp_name,
                             'domain': domain,
                             'website': link,
                             'careers_url': '',
                             'city': target_country if target_country != 'Worldwide' else 'Global',
                             'country': infer_country_from_location(f"{title_raw} {snippet}", fallback=target_country),
-                            'industry_vertical': classify_industry_vertical(f"{clean_query} {title_raw} {snippet}"),
+                            'industry_vertical': classify_industry_vertical(f"{title_raw} {snippet} {clean_query}"),
                             'company_size': EmployerLead.CompanySize.SIZE_51_200,
                             'snippet': snippet,
                             'source': EmployerLead.Source.GOOGLE_SEARCH,
+                            'relevance_score': rel_score,
                         })
         except Exception as e:
             logger.warning(f"Google Search API query failed: {e}")
@@ -730,17 +826,22 @@ def search_healthcare_employers(query: str, limit: int = 25, country: str = 'Wor
                     if domain and not any(ign in domain for ign in SEARCH_NOISE_DOMAINS):
                         snippet = r.get('snippet', '')
                         title_raw = r.get('title', '')
+                        comp_name = title_raw.split(' - ')[0].split(' | ')[0].strip()
+                        rel_score = query_match_score(f"{comp_name} {title_raw} {snippet} {domain}", tokens, full_query=clean_query)
+                        if tokens and rel_score == 0:
+                            continue
                         web_items.append({
-                            'company_name': title_raw.split(' - ')[0].split(' | ')[0].strip(),
+                            'company_name': comp_name,
                             'domain': domain,
                             'website': link,
                             'careers_url': '',
                             'city': target_country if target_country != 'Worldwide' else 'Global',
                             'country': infer_country_from_location(f"{title_raw} {snippet}", fallback=target_country),
-                            'industry_vertical': classify_industry_vertical(f"{clean_query} {title_raw} {snippet}"),
+                            'industry_vertical': classify_industry_vertical(f"{title_raw} {snippet} {clean_query}"),
                             'company_size': EmployerLead.CompanySize.SIZE_51_200,
                             'snippet': snippet,
                             'source': EmployerLead.Source.GOOGLE_SEARCH,
+                            'relevance_score': rel_score,
                         })
         except Exception as e:
             logger.warning(f"SerpAPI query failed: {e}")
@@ -749,11 +850,7 @@ def search_healthcare_employers(query: str, limit: int = 25, country: str = 'Wor
     if not web_items:
         web_items = _search_duckduckgo_web(search_q, clean_query, country, limit=limit)
 
-    # 4. Curated Worldwide Multi-Sector Directory Matching & Top-Up
-    q_words = [
-        w.lower() for w in re.split(r'[\s,/|]+', clean_query)
-        if len(w) > 2 and w.lower() not in ('all', 'and', 'the', 'global', 'worldwide')
-    ]
+    # 4. Curated Worldwide Multi-Sector Directory Strict Keyword Matching (never fall back to unrelated companies when searching)
     strict_matches = []
     geo_matches = []
 
@@ -761,12 +858,22 @@ def search_healthcare_employers(query: str, limit: int = 25, country: str = 'Wor
         if not is_worldwide_location(country) and not location_matches(f"{comp['city']} {comp['country']}", country):
             continue
         comp_text = f"{comp['company_name']} {comp['city']} {comp['country']} {comp['snippet']} {comp['domain']} {comp['industry_vertical']}".lower()
-        if not q_words or any(w in comp_text for w in q_words):
-            strict_matches.append(comp.copy())
+        if not tokens:
+            item = comp.copy()
+            item['relevance_score'] = 82
+            geo_matches.append(item)
         else:
-            geo_matches.append(comp.copy())
+            rel_score = query_match_score(comp_text, tokens, full_query=clean_query)
+            if rel_score > 0:
+                item = comp.copy()
+                item['relevance_score'] = rel_score
+                strict_matches.append(item)
 
-    curated_pool = strict_matches or geo_matches or [c.copy() for c in CURATED_WORLDWIDE_EMPLOYERS]
+    if tokens:
+        strict_matches.sort(key=lambda c: -c.get('relevance_score', 0))
+        curated_pool = strict_matches
+    else:
+        curated_pool = geo_matches or [c.copy() for c in CURATED_WORLDWIDE_EMPLOYERS]
 
     # When querying Worldwide, interleave results across countries so small limits still cover multiple regions
     if is_worldwide_location(country) and len(curated_pool) > 1:

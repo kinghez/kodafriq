@@ -170,257 +170,110 @@
     </div>
 
     {% if outreaches %}
-    <div style="display: flex; flex-direction: column; gap: 16px;">
-        {% for msg in outreaches %}
-        <div style="border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px; background: #ffffff; transition: box-shadow 0.15s ease;"
-            onmouseover="this.style.boxShadow='0 4px 12px rgba(9, 30, 66, 0.05)'"
-            onmouseout="this.style.boxShadow='none'">
-            <div
-                style="display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 12px;">
-                <!-- Company & Contact Info -->
-                <div>
-                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                        <a href="{% url 'growth_os:lead_detail' msg.lead.id %}"
-                            style="font-size: 1.05rem; font-weight: 800; color: #091e42; text-decoration: none;">
-                            {{ msg.lead.company_name }}
-                        </a>
-                        <span
-                            style="font-size: 0.72rem; padding: 2px 8px; border-radius: 9999px; background: #f1f5f9; color: #475569; font-weight: 700;">
-                            {{ msg.lead.get_industry_vertical_display }}
-                        </span>
-                        <!-- Channel Badge -->
-                        {% if msg.channel == 'EMAIL' %}
-                        <span
-                            style="font-size: 0.72rem; padding: 2px 8px; border-radius: 9999px; background: #eff6ff; color: #006fe6; font-weight: 700; display: inline-flex; align-items: center; gap: 4px;">
-                            <i data-feather="mail" style="width: 11px; height: 11px;"></i> Email
-                        </span>
-                        {% else %}
-                        <span
-                            style="font-size: 0.72rem; padding: 2px 8px; border-radius: 9999px; background: #f0fdf4; color: #059669; font-weight: 700; display: inline-flex; align-items: center; gap: 4px;">
-                            <i data-feather="linkedin" style="width: 11px; height: 11px;"></i> LinkedIn
-                        </span>
+    <div style="width: 100%; overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 10px;">
+        <table style="width: 100%; min-width: 780px; border-collapse: collapse; text-align: left; background: #ffffff;">
+            <thead>
+                <tr style="background: #f8fafc; border-bottom: 1.5px solid #e2e8f0;">
+                    <th style="padding: 11px 14px; font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px;">Employer</th>
+                    <th style="padding: 11px 14px; font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px;">Recipient &amp; Sender</th>
+                    <th style="padding: 11px 14px; font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px;">Channel &amp; Step</th>
+                    <th style="padding: 11px 14px; font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px;">Subject &amp; Preview</th>
+                    <th style="padding: 11px 14px; font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px;">Status</th>
+                    <th style="padding: 11px 14px; font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px; text-align: right;">Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for msg in outreaches %}
+                <tr class="outreach-table-row" data-href="{% url 'growth_os:outreach_detail' msg.id %}" onclick="openOutreachDetailRow(event, this.dataset.href)"
+                    style="border-bottom: 1px solid #f1f5f9; cursor: pointer; transition: background 0.14s ease;"
+                    onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='#ffffff'">
+                    <td style="padding: 12px 14px; vertical-align: middle;">
+                        <a href="{% url 'growth_os:outreach_detail' msg.id %}" style="font-size: 0.9rem; font-weight: 800; color: #091e42; text-decoration: none; display: block;">{{ msg.lead.company_name }}</a>
+                        <span style="display: inline-block; margin-top: 3px; font-size: 0.7rem; padding: 2px 7px; border-radius: 9999px; background: #f1f5f9; color: #475569; font-weight: 600;">{{ msg.lead.get_industry_vertical_display }}</span>
+                        {% if msg.delivery_error %}
+                        <span style="display: inline-block; margin-top: 3px; font-size: 0.68rem; padding: 2px 7px; border-radius: 9999px; background: #fef2f2; color: #b91c1c; font-weight: 700;">Delivery error</span>
                         {% endif %}
+                    </td>
 
-                        <!-- Sequence Step Badge -->
-                        <span
-                            style="font-size: 0.72rem; padding: 2px 8px; border-radius: 9999px; background: #faf5ff; color: #7c3aed; font-weight: 700;">
-                            Step {{ msg.sequence_step }}
-                            {% if msg.sequence_step == 1 %}(Initial Pitch)
-                            {% elif msg.sequence_step == 2 %}(Value-Add)
-                            {% else %}(Break-Up){% endif %}
-                        </span>
+                    <td style="padding: 12px 14px; vertical-align: middle; font-size: 0.8rem; color: #334155;">
+                        <div style="font-weight: 700; color: #091e42;">
+                            {% if msg.contact %}{{ msg.contact.full_name }}{% else %}General Company Outreach{% endif %}
+                        </div>
+                        <div style="font-size: 0.75rem; color: #006fe6; font-weight: 600;">To: {{ msg.display_recipient_email|default:"No email" }}</div>
+                        {% if msg.channel == 'EMAIL' %}
+                        <div style="font-size: 0.72rem; color: #64748b;">From: {{ msg.sender_email|default:default_sender_email }}</div>
+                        {% endif %}
+                    </td>
 
-                        <!-- Status Badge -->
+                    <td style="padding: 12px 14px; vertical-align: middle; white-space: nowrap;">
+                        <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
+                            {% if msg.channel == 'EMAIL' %}
+                            <span style="font-size: 0.72rem; padding: 2px 8px; border-radius: 9999px; background: #eff6ff; color: #006fe6; font-weight: 700; display: inline-flex; align-items: center; gap: 4px;">
+                                <i data-feather="mail" style="width: 11px; height: 11px;"></i> Email
+                            </span>
+                            {% else %}
+                            <span style="font-size: 0.72rem; padding: 2px 8px; border-radius: 9999px; background: #f0fdf4; color: #059669; font-weight: 700; display: inline-flex; align-items: center; gap: 4px;">
+                                <i data-feather="linkedin" style="width: 11px; height: 11px;"></i> LinkedIn
+                            </span>
+                            {% endif %}
+                            <span style="font-size: 0.7rem; padding: 2px 7px; border-radius: 9999px; background: #faf5ff; color: #7c3aed; font-weight: 700;">Step {{ msg.sequence_step }}</span>
+                        </div>
+                        {% if msg.ai_model_used %}
+                        <div style="font-size: 0.69rem; color: #7c3aed; font-weight: 600; margin-top: 4px;">{{ msg.ai_model_used }}</div>
+                        {% endif %}
+                    </td>
+
+                    <td style="padding: 12px 14px; vertical-align: middle; max-width: 310px;">
+                        <div style="font-size: 0.84rem; font-weight: 700; color: #091e42; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ msg.subject|default:"(No Subject)" }}</div>
+                        <div style="font-size: 0.75rem; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;">{{ msg.body_text|truncatechars:85 }}</div>
+                    </td>
+
+                    <td style="padding: 12px 14px; vertical-align: middle; white-space: nowrap;">
                         {% if msg.status == 'DRAFT_PENDING_APPROVAL' %}
-                        <span
-                            style="font-size: 0.72rem; padding: 2px 8px; border-radius: 9999px; background: #fffbeb; color: #d97706; font-weight: 800;">
-                            Pending Approval
-                        </span>
+                        <span style="font-size: 0.72rem; padding: 3px 9px; border-radius: 9999px; background: #fffbeb; color: #d97706; font-weight: 800;">Pending Approval</span>
                         {% elif msg.status == 'SENT' %}
-                        <span
-                            style="font-size: 0.72rem; padding: 2px 8px; border-radius: 9999px; background: #eff6ff; color: #2563eb; font-weight: 800;">
-                            Sent ({{ msg.sent_at|date:"M d, H:i" }})
-                        </span>
+                        <span style="font-size: 0.72rem; padding: 3px 9px; border-radius: 9999px; background: #eff6ff; color: #2563eb; font-weight: 800;">Sent ({{ msg.sent_at|date:"M d" }})</span>
                         {% elif msg.status == 'REPLIED' %}
-                        <span
-                            style="font-size: 0.72rem; padding: 2px 8px; border-radius: 9999px; background: #ecfdf5; color: #059669; font-weight: 800;">
-                            Replied ({{ msg.sent_at|default:msg.created_at|date:"M d, H:i" }})
-                        </span>
+                        <span style="font-size: 0.72rem; padding: 3px 9px; border-radius: 9999px; background: #ecfdf5; color: #059669; font-weight: 800;">Replied</span>
                         {% else %}
-                        <span
-                            style="font-size: 0.72rem; padding: 2px 8px; border-radius: 9999px; background: #fef2f2; color: #dc2626; font-weight: 800;">
-                            Rejected
-                        </span>
+                        <span style="font-size: 0.72rem; padding: 3px 9px; border-radius: 9999px; background: #fef2f2; color: #dc2626; font-weight: 800;">Rejected</span>
                         {% endif %}
-                    </div>
+                        <div style="font-size: 0.7rem; color: #94a3b8; margin-top: 4px;">{{ msg.created_at|timesince }} ago</div>
+                    </td>
 
-                    <div style="font-size: 0.82rem; color: #64748b; margin-top: 4px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
-                        {% if msg.contact %}
-                        <span>Recipient: <strong style="color: #091e42;">{{ msg.contact.full_name }}</strong> ({{ msg.contact.job_title|default:"Lead Contact" }}) &bull; To: <strong style="color: #006fe6;">{{ msg.display_recipient_email|default:"No email" }}</strong></span>
-                        {% else %}
-                        <span>Recipient: <span style="font-style: italic;">General Company Outreach</span> &bull; To: <strong style="color: #006fe6;">{{ msg.display_recipient_email|default:"No email" }}</strong></span>
-                        {% endif %}
-                        {% if msg.channel == 'EMAIL' %}
-                        <span>&bull; From: <strong style="color: #091e42;">{{ msg.sender_email|default:default_sender_email }}</strong></span>
-                        {% endif %}
-                        <span>&bull; Created {{ msg.created_at|timesince }} ago</span>
-                    </div>
-                    {% if msg.delivery_error %}
-                    <div style="margin-top: 6px; font-size: 0.76rem; color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; padding: 5px 10px;">
-                        <strong>Delivery notice:</strong> {{ msg.delivery_error }}
-                    </div>
-                    {% endif %}
-                </div>
-
-                <!-- Action Controls -->
-                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                    <!-- Copy to Clipboard Button -->
-                    <button type="button" class="gos-btn-secondary" style="padding: 6px 12px; font-size: 0.78rem;"
-                        onclick="copyOutreachCopy('{{ msg.id }}')" title="Copy Subject and Body to clipboard">
-                        <i data-feather="copy" style="width: 13px; height: 13px;"></i>
-                        <span id="copy-btn-label-{{ msg.id }}">Copy Text</span>
-                    </button>
-
-                    <!-- View Shortlist Link -->
-                    <a href="{% url 'growth_os:public_shortlist' msg.lead.id %}" target="_blank"
-                        class="gos-btn-secondary" style="padding: 6px 12px; font-size: 0.78rem;"
-                        title="Preview Employer Shortlist Dossier">
-                        <i data-feather="external-link" style="width: 13px; height: 13px;"></i>
-                        View Shortlist
-                    </a>
-
-                    <!-- Open Review Modal Trigger -->
-                    <button type="button" class="gos-btn-primary" style="padding: 6px 14px; font-size: 0.78rem;"
-                        onclick="openReviewModal('{{ msg.id }}')">
-                        <i data-feather="edit-3" style="width: 13px; height: 13px;"></i>
-                        Review / Edit
-                    </button>
-
-                    {% if msg.status == 'SENT' %}
-                    <!-- Record Reply Button -->
-                    <button type="button" class="gos-btn-secondary"
-                        style="padding: 6px 12px; font-size: 0.78rem; border-color: #10b981; color: #059669 !important;"
-                        onclick="openReplyModal('{{ msg.id }}', '{{ msg.lead.company_name|escapejs }}')">
-                        <i data-feather="message-circle" style="width: 13px; height: 13px;"></i>
-                        Record Reply
-                    </button>
-                    {% endif %}
-                </div>
-            </div>
-
-            <!-- Subject Line Preview -->
-            {% if msg.subject %}
-            <div
-                style="font-size: 0.88rem; font-weight: 700; color: #091e42; margin-bottom: 6px; display: flex; align-items: center; gap: 6px;">
-                <span style="color: #64748b; font-weight: 500; font-size: 0.8rem;">Subject:</span>
-                <span id="subject-text-{{ msg.id }}">{{ msg.subject }}</span>
-            </div>
-            {% endif %}
-
-            <!-- Truncated Body Preview -->
-            <div style="background: #f8fafc; border: 1px solid #f1f5f9; border-radius: 8px; padding: 12px 14px; font-size: 0.84rem; color: #334155; line-height: 1.5; white-space: pre-wrap; font-family: inherit; max-height: 120px; overflow-y: auto;"
-                id="body-text-{{ msg.id }}">{{ msg.body_text }}</div>
-
-            <!-- Review / Approval Modal -->
-            <div id="review-modal-{{ msg.id }}"
-                style="display: none; position: fixed; inset: 0; background: rgba(9, 30, 66, 0.6); z-index: 9999; align-items: center; justify-content: center; padding: 14px;">
-                <div class="gos-modal-panel"
-                    style="background: #ffffff; border-radius: 14px; max-width: 720px; width: 100%; max-height: 90vh; overflow-y: auto; padding: 24px; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2);">
-                    <div
-                        style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 18px;">
-                        <div>
-                            <h3 style="font-size: 1.15rem; font-weight: 800; color: #091e42; margin: 0;">Review Outreach
-                                Copy</h3>
-                            <div style="font-size: 0.8rem; color: #64748b; margin-top: 3px;">
-                                Pitch for <strong>{{ msg.lead.company_name }}</strong> &bull; Step {{ msg.sequence_step }} ({{ msg.get_channel_display }}){% if msg.ai_model_used %} &bull; <span style="color: #7c3aed; font-weight: 600;">{{ msg.ai_model_used }}</span>{% endif %}
-                            </div>
-                        </div>
-                        <button type="button" onclick="closeReviewModal('{{ msg.id }}')"
-                            style="background: none; border: none; font-size: 1.4rem; color: #64748b; cursor: pointer;">&times;</button>
-                    </div>
-
-                    <form method="post" action="{% url 'growth_os:outreach_approve' msg.id %}">
-                        {% csrf_token %}
-                        <input type="hidden" name="next" value="{{ request.get_full_path }}">
-
-                        {% if msg.channel == 'EMAIL' %}
-                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 14px;">
-                            <div>
-                                <label style="display: block; font-size: 0.8rem; font-weight: 700; color: #091e42; margin-bottom: 5px;">Sender Email (From)</label>
-                                <input type="email" name="sender_email" value="{{ msg.sender_email|default:default_sender_email }}" required
-                                    placeholder="support@kodafriq.com"
-                                    style="width: 100%; padding: 9px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.88rem; color: #091e42; box-sizing: border-box;">
-                            </div>
-                            <div>
-                                <label style="display: block; font-size: 0.8rem; font-weight: 700; color: #091e42; margin-bottom: 5px;">Recipient Email (To)</label>
-                                <input type="email" name="recipient_email" value="{{ msg.display_recipient_email }}"
-                                    placeholder="hiring@company.com"
-                                    style="width: 100%; padding: 9px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.88rem; color: #091e42; box-sizing: border-box;">
-                            </div>
-                        </div>
-
-                        <div style="margin-bottom: 16px;">
-                            <label
-                                style="display: block; font-size: 0.82rem; font-weight: 700; color: #091e42; margin-bottom: 6px;">Email
-                                Subject Line</label>
-                            <input type="text" name="subject" value="{{ msg.subject }}"
-                                style="width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.9rem; color: #091e42; box-sizing: border-box;">
-                        </div>
-                        {% endif %}
-
-                        <div style="margin-bottom: 20px;">
-                            <label
-                                style="display: block; font-size: 0.82rem; font-weight: 700; color: #091e42; margin-bottom: 6px;">Message
-                                Copy (Editable)</label>
-                            <textarea name="body_text" rows="12"
-                                style="width: 100%; padding: 12px 14px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.88rem; color: #091e42; line-height: 1.5; font-family: inherit; box-sizing: border-box;">{{ msg.body_text }}</textarea>
-                            <div style="font-size: 0.75rem; color: #64748b; margin-top: 4px;">
-                                Confirm sender &amp; recipient email addresses and edit subject or message body before approving to send.
-                            </div>
-                        </div>
-
-                        <div
-                            style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; border-top: 1px solid #f1f5f9; padding-top: 16px;">
-                            <button type="button" onclick="closeReviewModal('{{ msg.id }}')"
-                                class="gos-btn-secondary">Cancel</button>
-
-                            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                                {% if msg.status == 'DRAFT_PENDING_APPROVAL' %}
-                                <button type="submit" formaction="{% url 'growth_os:outreach_reject' msg.id %}"
-                                    class="gos-btn-secondary" style="color: #dc2626 !important; border-color: #fca5a5;">
-                                    <i data-feather="x-circle" style="width: 14px; height: 14px;"></i> Reject
-                                </button>
-                                <button type="submit" formaction="{% url 'growth_os:outreach_save_draft' msg.id %}"
-                                    class="gos-btn-secondary">
-                                    Save Draft
-                                </button>
-                                {% endif %}
-
-                                <button type="submit" class="gos-btn-primary" style="background: #10b981;">
-                                    <i data-feather="send" style="width: 15px; height: 15px;"></i>
-                                    {% if msg.status == 'SENT' %}Save Changes{% elif msg.channel == 'EMAIL' %}Approve &amp; Send Email{% else %}Approve &amp; Mark Sent{% endif %}
-                                </button>
-                            </div>
-                        </div>
-                    </form>
-                </div>
-            </div>
-        </div>
-        {% endfor %}
+                    <td style="padding: 12px 14px; vertical-align: middle; text-align: right; white-space: nowrap;">
+                        <a href="{% url 'growth_os:outreach_detail' msg.id %}" class="gos-btn-primary" style="padding: 6px 12px; font-size: 0.76rem; text-decoration: none;">
+                            Review &rarr;
+                        </a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
     </div>
 
     <!-- Pagination Controls -->
     {% if is_paginated %}
-    <div
-        style="display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 24px; padding-top: 18px; border-top: 1px solid #f1f5f9;">
+    <div style="display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 24px; padding-top: 18px; border-top: 1px solid #f1f5f9;">
         {% if page_obj.has_previous %}
-        <a href="?page={{ page_obj.previous_page_number }}&status={{ current_status }}{% if current_channel %}&channel={{ current_channel }}{% endif %}{% if search_query %}&q={{ search_query }}{% endif %}"
-            class="gos-btn-secondary" style="padding: 6px 12px; font-size: 0.8rem;">
-            &laquo; Previous
-        </a>
+        <a href="?page={{ page_obj.previous_page_number }}&status={{ current_status }}{% if current_channel %}&channel={{ current_channel }}{% endif %}{% if search_query %}&q={{ search_query }}{% endif %}" class="gos-btn-secondary" style="padding: 6px 12px; font-size: 0.8rem;">&laquo; Previous</a>
         {% endif %}
         <span style="font-size: 0.82rem; color: #64748b; font-weight: 600;">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
         {% if page_obj.has_next %}
-        <a href="?page={{ page_obj.next_page_number }}&status={{ current_status }}{% if current_channel %}&channel={{ current_channel }}{% endif %}{% if search_query %}&q={{ search_query }}{% endif %}"
-            class="gos-btn-secondary" style="padding: 6px 12px; font-size: 0.8rem;">
-            Next &raquo;
-        </a>
+        <a href="?page={{ page_obj.next_page_number }}&status={{ current_status }}{% if current_channel %}&channel={{ current_channel }}{% endif %}{% if search_query %}&q={{ search_query }}{% endif %}" class="gos-btn-secondary" style="padding: 6px 12px; font-size: 0.8rem;">Next &raquo;</a>
         {% endif %}
     </div>
     {% endif %}
 
     {% else %}
     <div style="text-align: center; padding: 48px 20px;">
-        <div
-            style="width: 56px; height: 56px; border-radius: 50%; background: #f1f5f9; color: #94a3b8; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 14px;">
+        <div style="width: 56px; height: 56px; border-radius: 50%; background: #f1f5f9; color: #94a3b8; display: inline-flex; align-items: center; justify-content: center; margin-bottom: 14px;">
             <i data-feather="check-circle" style="width: 26px; height: 26px;"></i>
         </div>
-        <h3 style="font-size: 1.1rem; font-weight: 700; color: #091e42; margin-bottom: 6px;">No messages in this queue
-        </h3>
+        <h3 style="font-size: 1.1rem; font-weight: 700; color: #091e42; margin-bottom: 6px;">No messages in this queue</h3>
         <p style="font-size: 0.85rem; color: #64748b; max-width: 440px; margin: 0 auto 18px;">
             {% if current_status == 'DRAFT_PENDING_APPROVAL' %}
-            All AI-generated outreach drafts have been reviewed! To generate new pitches, navigate to any employer lead
-            and click "Generate Outreach Pitch".
+            All AI-generated outreach drafts have been reviewed! To generate new pitches, navigate to any employer lead and click "Generate AI Outreach".
             {% else %}
             No messages found matching your selected filters.
             {% endif %}
@@ -433,113 +286,13 @@
     {% endif %}
 </div>
 
-<!-- Standalone Record Reply Modal -->
-<div id="global-reply-modal"
-    style="display: none; position: fixed; inset: 0; background: rgba(9, 30, 66, 0.6); z-index: 9999; align-items: center; justify-content: center; padding: 14px;">
-    <div class="gos-modal-panel"
-        style="background: #ffffff; border-radius: 14px; max-width: 520px; width: 100%; padding: 24px; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2);">
-        <div
-            style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #e2e8f0; padding-bottom: 12px; margin-bottom: 18px;">
-            <div>
-                <h3 style="font-size: 1.15rem; font-weight: 800; color: #091e42; margin: 0;">Record Inbound Reply</h3>
-                <div style="font-size: 0.8rem; color: #64748b; margin-top: 3px;" id="reply-modal-subheading">Prospect
-                    response</div>
-            </div>
-            <button type="button" onclick="closeReplyModal()"
-                style="background: none; border: none; font-size: 1.4rem; color: #64748b; cursor: pointer;">&times;</button>
-        </div>
-
-        <form id="reply-modal-form" method="post" action="">
-            {% csrf_token %}
-            <div style="margin-bottom: 16px;">
-                <label
-                    style="display: block; font-size: 0.82rem; font-weight: 700; color: #091e42; margin-bottom: 6px;">Prospect
-                    Sentiment</label>
-                <select name="sentiment"
-                    style="width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.88rem; color: #091e42; background: #ffffff;">
-                    <option value="positive">Positive / Interested in Talent Shortlist</option>
-                    <option value="meeting_booked">Meeting / Discovery Call Booked</option>
-                    <option value="neutral">Neutral / Asked for Rates or More Info</option>
-                    <option value="not_now">Timing Off / Follow-up Later</option>
-                    <option value="negative">Unsubscribe / Not Interested</option>
-                </select>
-            </div>
-
-            <div style="margin-bottom: 20px;">
-                <label
-                    style="display: block; font-size: 0.82rem; font-weight: 700; color: #091e42; margin-bottom: 6px;">Reply
-                    Details & Next Steps</label>
-                <textarea name="reply_notes" rows="4"
-                    placeholder="Summary of email/LinkedIn reply, candidate feedback, or requested meeting time..."
-                    style="width: 100%; padding: 10px 12px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.88rem; color: #091e42; box-sizing: border-box; font-family: inherit;"></textarea>
-            </div>
-
-            <div
-                style="display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; border-top: 1px solid #f1f5f9; padding-top: 14px;">
-                <button type="button" onclick="closeReplyModal()" class="gos-btn-secondary">Cancel</button>
-                <button type="submit" class="gos-btn-primary" style="background: #10b981;">
-                    <i data-feather="check" style="width: 15px; height: 15px;"></i>
-                    Record Reply & Advance CRM
-                </button>
-            </div>
-        </form>
-    </div>
-</div>
-
 <script>
-    function openReviewModal(msgId) {
-        var modal = document.getElementById('review-modal-' + msgId);
-        if (modal) {
-            modal.style.display = 'flex';
+    function openOutreachDetailRow(event, detailUrl) {
+        if (event && event.target && event.target.closest('a, button, input, select, textarea, form')) {
+            return;
         }
-    }
-
-    function closeReviewModal(msgId) {
-        var modal = document.getElementById('review-modal-' + msgId);
-        if (modal) {
-            modal.style.display = 'none';
-        }
-    }
-
-    function openReplyModal(msgId, companyName) {
-        var modal = document.getElementById('global-reply-modal');
-        var form = document.getElementById('reply-modal-form');
-        var sub = document.getElementById('reply-modal-subheading');
-        if (modal && form) {
-            form.action = '/growth-os/outreach/' + msgId + '/reply/';
-            sub.innerText = 'Log response for ' + companyName;
-            modal.style.display = 'flex';
-        }
-    }
-
-    function closeReplyModal() {
-        var modal = document.getElementById('global-reply-modal');
-        if (modal) {
-            modal.style.display = 'none';
-        }
-    }
-
-    function copyOutreachCopy(msgId) {
-        var subjectEl = document.getElementById('subject-text-' + msgId);
-        var bodyEl = document.getElementById('body-text-' + msgId);
-        var labelEl = document.getElementById('copy-btn-label-' + msgId);
-
-        var textToCopy = '';
-        if (subjectEl) {
-            textToCopy += 'Subject: ' + subjectEl.innerText + '\n\n';
-        }
-        if (bodyEl) {
-            textToCopy += bodyEl.innerText;
-        }
-
-        if (navigator.clipboard) {
-            navigator.clipboard.writeText(textToCopy).then(function () {
-                if (labelEl) {
-                    var prev = labelEl.innerText;
-                    labelEl.innerText = 'Copied!';
-                    setTimeout(function () { labelEl.innerText = prev; }, 2000);
-                }
-            });
+        if (detailUrl) {
+            window.location.href = detailUrl;
         }
     }
 

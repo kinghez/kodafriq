@@ -2048,6 +2048,159 @@ class GrowthOSMatchingOpenRouterAndTemplateFixTests(TestCase):
             self.assertIn('General Company Outreach', html)
             self.assertIn('talent@edgetier.com', html)
 
+    @patch('requests.get')
+    def test_discovery_search_strictly_matches_keyword_and_excludes_medical_billing_for_ai_automation(self, mock_get):
+        """Searching 'ai automation' only returns AI/automation employers and never falls back to medical billing."""
+        from apps.growth_os.services.connectors import RemotiveJobsConnector
+
+        def fake_get(url, *args, **kwargs):
+            resp = MagicMock()
+            resp.status_code = 200
+            if 'remotive.com' in url:
+                resp.json.return_value = {
+                    'jobs': [
+                        {
+                            'company_name': 'FlowPilot AI',
+                            'title': 'Senior AI Automation Engineer',
+                            'category': 'AI & Automation',
+                            'tags': ['Python', 'LLM', 'Workflow'],
+                            'candidate_required_location': 'Worldwide',
+                            'url': 'https://remotive.com/jobs/flowpilot-ai',
+                            'description': '<p>Visit <a href="https://flowpilot.ai">FlowPilot AI</a></p>',
+                        },
+                        {
+                            'company_name': 'Sunrise Medical Billing Co',
+                            'title': 'Medical Billing Specialist',
+                            'category': 'Healthcare',
+                            'tags': ['ICD-10', 'Claims'],
+                            'candidate_required_location': 'United States',
+                            'url': 'https://remotive.com/jobs/sunrise-billing',
+                            'description': '<p>Medical billing claims recovery</p>',
+                        },
+                    ]
+                }
+            elif any(h in url for h in ('arbeitnow.com', 'jobicy.com', 'himalayas.app', 'remoteok.com')):
+                resp.json.return_value = {}
+            else:
+                resp.text = '<html></html>'
+                resp.json.side_effect = ValueError('not json')
+            return resp
+
+        mock_get.side_effect = fake_get
+
+        remotive_ai = RemotiveJobsConnector().search('ai automation', location='Worldwide', limit=10)
+        remotive_names = [item['company_name'] for item in remotive_ai]
+        self.assertIn('FlowPilot AI', remotive_names)
+        self.assertNotIn('Sunrise Medical Billing Co', remotive_names)
+
+        curated_ai = search_healthcare_employers('ai automation', limit=10)
+        self.assertGreater(len(curated_ai), 0)
+        curated_text = ' '.join(f"{r['company_name']} {r.get('snippet', '')}" for r in curated_ai)
+        self.assertNotIn('Omega Healthcare', curated_text)
+        self.assertNotIn('Medical billing', curated_text)
+        self.assertNotIn('Bupa', curated_text)
+
+        disc_res = self.client.get(reverse('growth_os:discovery_hub') + '?q=ai+automation')
+        self.assertEqual(disc_res.status_code, 200)
+        disc_html = disc_res.content.decode('utf-8')
+        self.assertIn('FlowPilot AI', disc_html)
+        self.assertIn('Zapier Inc.', disc_html)
+        self.assertNotIn('Omega Healthcare Management Services', disc_html)
+        self.assertNotIn('Bupa Global', disc_html)
+
+    def test_duplicate_profile_and_notification_badges_removed_from_growth_os_headers(self):
+        """GrowthOS subheaders should not duplicate the main navbar notification bell or user initials badge."""
+        for url_name in [
+            'growth_os:discovery_hub',
+            'growth_os:pipeline_kanban',
+            'growth_os:hiring_intent',
+            'growth_os:lead_sourcing',
+        ]:
+            html = self.client.get(reverse(url_name)).content.decode('utf-8')
+            self.assertNotIn('>KT<', html.replace(' ', '').replace('\n', ''))
+            self.assertNotIn('linear-gradient(135deg, #4f46e5 0%, #3b82f6 100%)', html)
+
+    def test_manual_pipeline_assign_existing_and_new_employer_off_platform_contact(self):
+        """Admins can manually place existing or new employers directly into any pipeline stage and log LinkedIn outreach."""
+        assign_url = reverse('growth_os:pipeline_assign_stage')
+
+        # 1. Existing employer moved manually directly to Stage 5 Contacted with off-platform LinkedIn log
+        res1 = self.client.post(
+            assign_url,
+            data={
+                'lead_mode': 'existing',
+                'lead_id': str(self.lead.id),
+                'stage': CRMOpportunity.Stage.STAGE_5_OUTREACH_SENT,
+                'contact_channel': 'LINKEDIN_OUTREACH',
+                'estimated_monthly_deal_value': '6000',
+                'notes': 'Sent LinkedIn connection and AI shortlist intro outside Kodafriq.',
+            },
+        )
+        self.assertEqual(res1.status_code, 302)
+        opp1 = CRMOpportunity.objects.get(lead=self.lead)
+        self.assertEqual(opp1.stage, CRMOpportunity.Stage.STAGE_5_OUTREACH_SENT)
+        self.assertEqual(opp1.estimated_monthly_deal_value, Decimal('6000.00'))
+        self.assertTrue(
+            CRMActivity.objects.filter(
+                lead=self.lead,
+                activity_type=CRMActivity.ActivityType.EMAIL_SENT,
+                summary='Off-Platform LinkedIn Outreach Sent',
+            ).exists()
+        )
+
+        # 2. Brand-new employer added manually straight to Stage 5 Contacted
+        res2 = self.client.post(
+            assign_url,
+            data={
+                'lead_mode': 'new',
+                'company_name': 'AgentFlow AI Labs',
+                'domain': 'agentflow.ai',
+                'country': 'United States',
+                'industry_vertical': EmployerLead.IndustryVertical.IT_DATA_AI,
+                'contact_email': 'founders@agentflow.ai',
+                'stage': CRMOpportunity.Stage.STAGE_5_OUTREACH_SENT,
+                'contact_channel': 'LINKEDIN_OUTREACH',
+                'notes': 'Messaged CTO directly on LinkedIn.',
+            },
+        )
+        self.assertEqual(res2.status_code, 302)
+        new_lead = EmployerLead.objects.get(domain='agentflow.ai')
+        self.assertEqual(new_lead.crm_opportunity.stage, CRMOpportunity.Stage.STAGE_5_OUTREACH_SENT)
+        self.assertTrue(new_lead.contacts.filter(email='founders@agentflow.ai').exists())
+
+    def test_outreach_queue_condensed_table_and_detail_page(self):
+        """Outreach Queue shows a compact clickable table; full review/edit lives on the dedicated detail page."""
+        msg = OutreachMessage.objects.create(
+            lead=self.lead,
+            contact=None,
+            channel=OutreachMessage.Channel.EMAIL,
+            sequence_step=1,
+            sender_email='support@kodafriq.com',
+            recipient_email='talent@edgetier.com',
+            subject='Compact Table Pitch Subject',
+            body_text='Full pitch body text shown inside the dedicated detail page.',
+            status=OutreachMessage.Status.DRAFT_PENDING_APPROVAL,
+        )
+
+        detail_url = reverse('growth_os:outreach_detail', args=[msg.id])
+        queue_res = self.client.get(reverse('growth_os:outreach_queue'))
+        self.assertEqual(queue_res.status_code, 200)
+        queue_html = queue_res.content.decode('utf-8')
+        self.assertIn('<table', queue_html)
+        self.assertIn('outreach-table-row', queue_html)
+        self.assertIn(detail_url, queue_html)
+        self.assertNotIn('name="body_text"', queue_html)
+        self.assertNotIn('id="review-modal-', queue_html)
+
+        detail_res = self.client.get(detail_url)
+        self.assertEqual(detail_res.status_code, 200)
+        detail_html = detail_res.content.decode('utf-8')
+        self.assertIn('id="detailBodyTextarea"', detail_html)
+        self.assertIn('name="body_text"', detail_html)
+        self.assertIn('Compact Table Pitch Subject', detail_html)
+        self.assertIn('Full pitch body text shown inside the dedicated detail page.', detail_html)
+        self.assertIn('Approve &amp; Send Email', detail_html)
+
 
 
 

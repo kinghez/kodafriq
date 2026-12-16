@@ -31,6 +31,7 @@ urlpatterns = [
     # Phase 3: AI Outreach Generation, Review Queue, and Public Shortlist
     path('outreach/', views.OutreachQueueView.as_view(), name='outreach_queue'),
     path('leads/<uuid:lead_id>/outreach/generate/', views.OutreachGenerateView.as_view(), name='outreach_generate'),
+    path('outreach/<uuid:pk>/', views.OutreachDetailView.as_view(), name='outreach_detail'),
     path('outreach/<uuid:pk>/save/', views.OutreachSaveDraftView.as_view(), name='outreach_save_draft'),
     path('outreach/<uuid:pk>/approve/', views.OutreachApproveSendView.as_view(), name='outreach_approve'),
     path('outreach/<uuid:pk>/reject/', views.OutreachRejectView.as_view(), name='outreach_reject'),
@@ -41,6 +42,7 @@ urlpatterns = [
     # Phase 4: Interactive Kanban Pipeline, Conversion Engine & Follow-Ups
     path('pipeline/', views.PipelineKanbanView.as_view(), name='pipeline_kanban'),
     path('pipeline/update-stage/', views.PipelineUpdateStageAjaxView.as_view(), name='pipeline_update_stage'),
+    path('pipeline/assign-stage/', views.PipelineAddOrMoveEmployerView.as_view(), name='pipeline_assign_stage'),
     path('leads/<uuid:pk>/convert/', views.LeadConvertView.as_view(), name='lead_convert'),
     path('leads/<uuid:lead_id>/activities/quick-log/', views.QuickActivityLogView.as_view(), name='activity_quick_log'),
 
