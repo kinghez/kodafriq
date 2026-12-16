@@ -538,7 +538,7 @@
                     {% if is_curated_shortlist %}Shortlisted{% else %}Matched{% endif %} Candidate Dossiers ({{ matches|length }})
                 </h2>
                 <p style="font-size: 0.85rem; color: #64748b; margin-top: 4px;">
-                    Filtered specifically to candidates matching {{ lead.company_name }}'s role &amp; skill requirements. Identities are anonymized until interview booking.
+                    Filtered specifically to candidates matching {{ lead.company_name }}'s role &amp; skill requirements. Displaying First Name + Last Initial; full profiles &amp; contact details unlock upon interview booking.
                 </p>
             </div>
             <a href="#request-section" style="font-size: 0.85rem; font-weight: 700; color: var(--primary); text-decoration: none; display: inline-flex; align-items: center; gap: 4px;">
@@ -568,7 +568,7 @@
                     <!-- Top Avatar & Match Dial -->
                     <div class="card-top">
                         <div class="candidate-avatar">
-                            #KF
+                            {{ tm.public_initials }}
                         </div>
                         <div class="match-score-badge">
                             <div class="match-score-number">{{ tm.match_score }}%</div>
@@ -576,8 +576,8 @@
                         </div>
                     </div>
 
-                    <!-- Anonymized ID & Headline -->
-                    <div class="candidate-alias">Candidate #KF-{{ tm.id|stringformat:".4s"|upper }}</div>
+                    <!-- Public First Name + Last Initial & Headline -->
+                    <div class="candidate-alias">{{ tm.public_display_name }}</div>
                     <div class="candidate-headline">
                         {{ tm.candidate.headline|default:"Pre-Vetted Specialist" }}
                     </div>
@@ -641,7 +641,7 @@
 
                 <!-- CTA -->
                 <button type="button" class="card-action-btn"
-                        onclick="selectCandidate('Candidate #KF-{{ tm.id|stringformat:".4s"|upper }} ({{ tm.candidate.headline|escapejs }})')">
+                        onclick="selectCandidate('{{ tm.public_display_name|escapejs }} ({{ tm.candidate.headline|escapejs }})')">
                     <i data-feather="user-check" style="width: 16px; height: 16px;"></i>
                     Request Interview with Candidate
                 </button>

@@ -414,6 +414,53 @@ class TalentReverseMatch(models.Model):
         cand_name = self.candidate.full_name or "Candidate"
         return f"{cand_name} -> {self.lead.company_name} ({self.match_score}%)"
 
+    def _shortlist_name_parts(self) -> tuple[str, str]:
+        user = getattr(self.candidate, 'user', None)
+        first = (getattr(user, 'first_name', '') or '').strip() if user else ''
+        last = (getattr(user, 'last_name', '') or '').strip() if user else ''
+
+        if first:
+            first_token = first.split()[0].strip()
+            if last:
+                last_token = last.split()[-1].strip()
+                return first_token.capitalize(), last_token
+            # Handle full name entered inside first_name only (e.g. "Alfred Okang")
+            parts = first.split()
+            if len(parts) >= 2:
+                return parts[0].capitalize(), parts[-1]
+            return first_token.capitalize(), ''
+
+        raw = (self.candidate.full_name or '').strip()
+        if '@' in raw:
+            raw = raw.split('@', 1)[0]
+        parts = [p for p in re.split(r'[\s._\-]+', raw) if p]
+        if len(parts) >= 2:
+            return parts[0].capitalize(), parts[-1]
+        if len(parts) == 1:
+            return parts[0].capitalize(), ''
+        return 'Candidate', ''
+
+    @property
+    def public_display_name(self) -> str:
+        """
+        Formats candidate name as First Name + Last Initial (e.g. 'Alfred O.')
+        for public shortlists: builds trust while preventing cold backdoor poaching.
+        """
+        first, last = self._shortlist_name_parts()
+        if first and last:
+            return f"{first} {last[0].upper()}."
+        return first or f"Candidate #KF-{str(self.id)[:4].upper()}"
+
+    @property
+    def public_initials(self) -> str:
+        """Returns 2-letter monogram initials matching public_display_name (e.g. 'AO')."""
+        first, last = self._shortlist_name_parts()
+        if first and last:
+            return f"{first[0]}{last[0]}".upper()
+        if len(first) >= 2:
+            return first[:2].upper()
+        return 'KF'
+
 
 class OutreachMessage(models.Model):
     """

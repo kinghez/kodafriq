@@ -27,11 +27,11 @@ def get_sector_tag(vertical: str) -> str:
 
 
 def format_candidate_highlights(matches) -> str:
-    """Formats bullet points of pre-matched candidate qualifications."""
+    """Formats bullet points of pre-matched candidate qualifications using First Name + Last Initial."""
     bullets = []
     for tm in matches:
         cand = tm.candidate
-        name_alias = f"Candidate #KF-{str(tm.id)[:4].upper()}"
+        name_alias = tm.public_display_name
         headline = cand.headline or "Vetted Specialist"
         skills = ", ".join(tm.matched_skills[:4]) if tm.matched_skills else "Core domain competencies"
         exp = f"{cand.years_of_experience} yrs exp" if cand.years_of_experience else "Verified experienced"
@@ -121,7 +121,7 @@ def _build_vendor_context_prompt(
     if matches:
         candidates_block = format_candidate_highlights(matches)
         candidate_rule = (
-            "Mention ONLY the verified matched candidates listed above using their #KF-XXXX alias (never invent names, skills, or healthcare credentials if the role is technical/customer support/finance)."
+            "Mention ONLY the verified matched candidates listed above using their exact First Name + Last Initial shown (never invent full last names, unverified skills, or healthcare credentials if the role is technical/customer support/finance)."
         )
     else:
         candidates_block = "No pre-matched candidate dossiers attached yet for these exact roles."
@@ -308,7 +308,7 @@ def _build_fallback_pitch(
                 f"Hi {first_name},\n\n"
                 f"I noticed {lead.company_name} is actively hiring for a {role_title}.\n\n"
                 f"At Kodafriq, we maintain an active pool of pre-vetted specialists who match your specific operational requirements. "
-                f"I put together a private, anonymized shortlist dossier ready for your review:\n\n"
+                f"I put together a private candidate shortlist dossier ready for your review:\n\n"
                 f"{shortlist_url}\n\n"
                 f"All candidates are tested on domain competency, work on your timezone, and come with a 2-week risk-free trial.\n\n"
                 f"Would you be open to reviewing their profiles or having a brief 10-minute intro call this week?\n\n"

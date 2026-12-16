@@ -734,7 +734,9 @@ class GrowthOSPhase3OutreachTests(TestCase):
         self.assertContains(res, 'HealthFirst Solutions')
         self.assertContains(res, 'Pre-Vetted Specialists Ready to Accelerate')
         self.assertContains(res, '14-Day Zero-Risk Trial')
-        self.assertContains(res, 'Candidate #KF-')
+        self.assertContains(res, 'Candidate J.')
+        self.assertNotContains(res, 'jane@kodafriq.com')
+        self.assertNotContains(res, 'Candidate #KF-')
 
     def test_public_shortlist_inquiry_submission(self):
         """Prospective employer submits interview request from the public shortlist page."""
@@ -1803,10 +1805,14 @@ class GrowthOSMatchingOpenRouterAndTemplateFixTests(TestCase):
         self.assertEqual(matches.first().candidate, dev_cand)
         self.assertEqual(matches.first().vacancy, self.vac_be)
 
-        # Public shortlist shows ONLY Tunde (Backend Developer), never Sarah Ewa or hardcoded healthcare tags
+        # Public shortlist shows ONLY Tunde A. (First Name + Last Initial), never full surname or Sarah Ewa
         shortlist_res = self.client.get(reverse('growth_os:public_shortlist', args=[self.lead.id]))
         self.assertEqual(shortlist_res.status_code, 200)
         self.assertContains(shortlist_res, 'Senior Backend Developer')
+        self.assertContains(shortlist_res, 'Tunde A.')
+        self.assertNotContains(shortlist_res, 'Tunde Ade')
+        self.assertNotContains(shortlist_res, 'dev@kodafriq.com')
+        self.assertNotContains(shortlist_res, 'Candidate #KF-')
         self.assertNotContains(shortlist_res, 'Medical Coder &amp; Billing Specialist')
         self.assertNotContains(shortlist_res, 'ICD-10')
         self.assertNotContains(shortlist_res, 'Full Clinical &amp; Coding Stack')
@@ -1814,7 +1820,7 @@ class GrowthOSMatchingOpenRouterAndTemplateFixTests(TestCase):
         # Vacancy filter works on public shortlist
         cs_res = self.client.get(reverse('growth_os:public_shortlist', args=[self.lead.id]) + f'?vacancy={self.vac_cs.id}')
         self.assertEqual(cs_res.status_code, 200)
-        self.assertNotContains(cs_res, 'Candidate #KF-')
+        self.assertNotContains(cs_res, 'Tunde A.')
 
     def test_no_raw_curly_braces_in_lead_detail_or_outreach_queue(self):
         from apps.growth_os.services.outreach_generator import generate_outreach_pitch
