@@ -2201,6 +2201,182 @@ class GrowthOSMatchingOpenRouterAndTemplateFixTests(TestCase):
         self.assertIn('Full pitch body text shown inside the dedicated detail page.', detail_html)
         self.assertIn('Approve &amp; Send Email', detail_html)
 
+    @patch('requests.get')
+    def test_discovery_excludes_job_boards_and_sanitizes_third_party_careers_urls(self, mock_get):
+        """Job boards/marketplaces like Talentwelove are excluded; third-party board links are not saved as careers_url."""
+        from apps.growth_os.services.connectors import HimalayasJobsConnector
+        from apps.growth_os.services.connectors.base import is_direct_employer_candidate
+
+        self.assertFalse(is_direct_employer_candidate('Talentwelove', 'talentwelove.com', 'Find remote jobs'))
+        self.assertFalse(is_direct_employer_candidate('Apex Staffing Agency', 'apexstaffing.com', 'Staffing agency'))
+        self.assertTrue(is_direct_employer_candidate('Acme Cloud Corp', 'acmecloud.io', 'Enterprise cloud platform'))
+
+        def fake_get(url, *args, **kwargs):
+            resp = MagicMock()
+            resp.status_code = 200
+            if 'himalayas.app' in url:
+                resp.json.return_value = {
+                    'jobs': [
+                        {
+                            'companyName': 'Talentwelove',
+                            'title': 'Senior AI Engineer',
+                            'parentCategories': ['AI'],
+                            'categories': ['Engineering'],
+                            'locationRestrictions': ['Worldwide'],
+                            'applicationLink': 'https://himalayas.app/companies/talentwelove/jobs/ai-eng',
+                            'excerpt': '<p>Talentwelove remote marketplace</p>',
+                        },
+                        {
+                            'companyName': 'DirectStack Labs',
+                            'title': 'AI Automation Engineer',
+                            'parentCategories': ['Engineering'],
+                            'categories': ['AI'],
+                            'locationRestrictions': ['United States'],
+                            'applicationLink': 'https://himalayas.app/companies/directstack/jobs/ai-auto',
+                            'excerpt': '<p>Build workflows at <a href="https://directstack.io">DirectStack Labs</a></p>',
+                        },
+                    ]
+                }
+            else:
+                resp.json.return_value = {}
+                resp.text = '<html></html>'
+            return resp
+
+        mock_get.side_effect = fake_get
+        h_items = HimalayasJobsConnector().search('ai automation', location='Worldwide', limit=10)
+        names = [i['company_name'] for i in h_items]
+        self.assertNotIn('Talentwelove', names)
+        self.assertIn('DirectStack Labs', names)
+
+        # Third-party job board URL must NOT become EmployerLead.careers_url
+        direct_item = next(i for i in h_items if i['company_name'] == 'DirectStack Labs')
+        self.assertEqual(direct_item['careers_url'], '')
+        lead_ds, created = import_discovered_lead(direct_item, assigned_staff=self.staff_user)
+        self.assertTrue(created)
+        self.assertEqual(lead_ds.careers_url, '')
+        self.assertTrue(lead_ds.vacancies.filter(job_url__icontains='himalayas.app').exists())
+
+        with self.assertRaises(ValueError):
+            import_discovered_lead({
+                'company_name': 'Talentwelove',
+                'domain': 'talentwelove.com',
+                'website': 'https://talentwelove.com',
+            }, assigned_staff=self.staff_user)
+
+    @patch('requests.get')
+    def test_scraper_crawls_contact_about_footer_cfemail_and_jsonld(self, mock_get):
+        """Scanning a lead starting from /careers or website crawls Homepage, /about-us, /contact & footer thoroughly."""
+        lead = EmployerLead.objects.create(
+            company_name='DirectStack Labs',
+            domain='directstack.io',
+            website='https://directstack.io',
+            # Even if an old Himalayas URL was stored previously, scraper skips third-party board and hits direct site
+            careers_url='https://himalayas.app/companies/directstack/jobs/1',
+            industry_vertical=EmployerLead.IndustryVertical.IT_DATA_AI,
+        )
+
+        # Cloudflare XOR encoded 'hello@directstack.io' with key 0x2a:
+        encoded_cf = '2a' + ''.join(f'{ord(ch) ^ 0x2a:02x}' for ch in 'hello@directstack.io')
+
+        homepage_html = f"""
+        <html>
+          <head>
+            <script type="application/ld+json">
+              {{"@type": "Organization", "telephone": "+1 415-555-0188", "sameAs": ["https://www.linkedin.com/company/directstack-labs"]}}
+            </script>
+          </head>
+          <body>
+            <a href="/about-us">About Us</a>
+            <a href="/careers">Careers</a>
+            <p>Retention, adoption and technical support.</p>
+            <a href="/services">Customer Support</a>
+            <footer>
+              <a href="/cdn-cgi/l/email-protection#{encoded_cf}">Email Us</a>
+            </footer>
+          </body>
+        </html>
+        """
+        about_html = """
+        <html><body>
+            <h1>About DirectStack</h1>
+            <p>Reach our recruiting team at talent [at] directstack [dot] io or call +44 2079460199.</p>
+            <a href="/contact">Contact Us</a>
+        </body></html>
+        """
+        careers_html = """
+        <html><body>
+            <h2>Open Positions</h2>
+            <h3>Senior Backend Software Engineer</h3>
+        </body></html>
+        """
+
+        def fake_get(url, *args, **kwargs):
+            resp = MagicMock()
+            resp.status_code = 200
+            resp.url = url
+            if '/about-us' in url:
+                resp.text = about_html
+            elif '/careers' in url:
+                resp.text = careers_html
+            elif '/contact' in url:
+                resp.text = '<html><body><footer>Direct phone: +1 (415)555-0188</footer></body></html>'
+            else:
+                resp.text = homepage_html
+            return resp
+
+        mock_get.side_effect = fake_get
+        res = inspect_lead_career_page(lead)
+        self.assertTrue(res['success'])
+        lead.refresh_from_db()
+
+        self.assertIn('+1 415-555-0188', lead.phone)
+        self.assertIn(lead.contact_email, ('talent@directstack.io', 'hello@directstack.io'))
+        self.assertEqual(lead.social_links.get('linkedin'), 'https://www.linkedin.com/company/directstack-labs')
+        self.assertEqual(lead.careers_url, 'https://directstack.io/careers')
+        self.assertTrue(lead.contacts.filter(email__iexact='talent@directstack.io').exists())
+        self.assertTrue(lead.contacts.filter(email__iexact='hello@directstack.io').exists())
+        # Marketing blurb must NOT be stored as a vacancy; genuine /careers role MUST be stored
+        self.assertFalse(lead.vacancies.filter(job_title__icontains='Retention, adoption').exists())
+        self.assertTrue(lead.vacancies.filter(job_title='Senior Backend Software Engineer').exists())
+
+    @patch('requests.get')
+    def test_scraper_skips_job_board_overload_with_many_unrelated_roles(self, mock_get):
+        """If a page acts like a multi-company job board flooding unrelated roles across departments, skip importing roles."""
+        lead = EmployerLead.objects.create(
+            company_name='BoardLike Co',
+            domain='boardlike.example',
+            website='https://boardlike.example',
+        )
+        many_roles_html = """
+        <html><body>
+            <p>Browse all jobs across hundreds of companies hiring remotely</p>
+            <h3>Senior Medical Coding Specialist</h3>
+            <h3>Accounts Receivable Specialist</h3>
+            <h3>Backend Software Engineer</h3>
+            <h3>DevOps Cloud Architect</h3>
+            <h3>Cybersecurity SOC Analyst</h3>
+            <h3>Data Scientist</h3>
+            <h3>IT Helpdesk Administrator</h3>
+            <h3>QA Automation Engineer</h3>
+            <h3>Staff Accountant</h3>
+            <h3>Financial Analyst</h3>
+            <h3>Customer Support Lead</h3>
+            <h3>Revenue Cycle Manager</h3>
+            <h3>Frontend React Developer</h3>
+        </body></html>
+        """
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.url = 'https://boardlike.example'
+        resp.text = many_roles_html
+        mock_get.return_value = resp
+
+        res = inspect_lead_career_page(lead)
+        self.assertTrue(res['success'])
+        self.assertTrue(res['skipped_job_board_flood'])
+        self.assertEqual(res['vacancies_detected'], 0)
+        self.assertEqual(lead.vacancies.count(), 0)
+
 
 
 

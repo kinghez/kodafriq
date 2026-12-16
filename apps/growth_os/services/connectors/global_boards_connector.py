@@ -18,6 +18,8 @@ from .base import (
     extract_company_website_from_html,
     extract_search_tokens,
     infer_country_from_location,
+    is_direct_employer_candidate,
+    is_third_party_board_url,
     is_worldwide_location,
     location_matches,
     query_match_score,
@@ -112,18 +114,22 @@ class _BaseFeedBoardConnector(BaseSourcingConnector):
             website, domain = _make_domain(company_name, desc_html, job_url)
             if not domain:
                 continue
+            if not is_direct_employer_candidate(company_name, domain, f"{title} {desc_html[:400]}"):
+                continue
 
             inferred_country = infer_country_from_location(
                 loc_raw,
                 fallback=location if not is_worldwide_location(location) else 'Worldwide',
             )
             vertical = classify_industry_vertical(f"{title} {entry.get('category', '')} {entry.get('tags', '')} {query}")
+            # Never store a third-party job board link as the employer's own careers_url
+            company_careers_url = '' if is_third_party_board_url(job_url) else job_url
 
             results.append(self.normalize_lead({
                 'company_name': company_name,
                 'domain': domain,
                 'website': website,
-                'careers_url': job_url,
+                'careers_url': company_careers_url,
                 'city': loc_raw[:100],
                 'country': inferred_country,
                 'industry_vertical': vertical,

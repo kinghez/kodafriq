@@ -19,6 +19,7 @@ except ImportError:
     BeautifulSoup = None
 from django.utils import timezone
 from apps.growth_os.models import EmployerLead, LeadContact, HiringSignal, CRMActivity, normalize_company_domain
+from apps.growth_os.services.connectors.base import is_third_party_board_url
 from apps.growth_os.services.intent import calculate_lead_intent_score
 from apps.growth_os.services.matcher import compute_lead_reverse_matches
 
@@ -27,6 +28,8 @@ logger = logging.getLogger(__name__)
 THIRD_PARTY_BOARD_DOMAINS = (
     'remotive.com', 'arbeitnow.com', 'jobicy.com', 'himalayas.app',
     'remoteok.com', 'linkedin.com', 'indeed.com', 'glassdoor.com',
+    'ziprecruiter.com', 'wellfound.com', 'weworkremotely.com', 'flexjobs.com',
+    'jooble.org', 'adzuna.com', 'careerjet.com', 'talentwelove.com',
 )
 
 DEFAULT_SCRAPE_HEADERS = {
@@ -42,25 +45,39 @@ DEFAULT_SCRAPE_HEADERS = {
 IGNORED_EMAIL_DOMAINS = (
     'example.com', 'example.org', 'domain.com', 'email.com', 'sentry.io',
     'wixpress.com', 'squarespace.com', 'wordpress.org', 'schema.org',
-    'w3.org', 'cloudflare.com', 'googleapis.com', 'gravatar.com',
+    'w3.org', 'cloudflare.com', 'googleapis.com', 'gravatar.com', 'wix.com',
 )
 IGNORED_EMAIL_EXTS = ('.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.css', '.js', '.ico', '.woff')
 
 CAREER_LINK_KEYWORDS = (
     'career', 'careers', 'jobs', 'hiring', 'openings', 'vacancies',
-    'join-us', 'join-our-team', 'work-with-us', 'positions', 'opportunities', 'talent',
+    'join-us', 'join-our-team', 'work-with-us', 'positions', 'opportunities',
 )
 ATS_HOST_HINTS = (
     'boards.greenhouse.io', 'job-boards.greenhouse.io', 'jobs.lever.co',
     'apply.workable.com', 'bamboohr.com', 'ashbyhq.com', 'smartrecruiters.com',
     'recruitee.com', 'personio.de', 'personio.com', 'myworkdayjobs.com', 'icims.com',
 )
-CONTACT_LINK_KEYWORDS = ('contact', 'contact-us', 'get-in-touch', 'reach-us', 'about', 'about-us')
+CONTACT_LINK_KEYWORDS = (
+    'contact', 'contact-us', 'contactus', 'get-in-touch', 'reach-us', 'talk-to-us',
+    'about', 'about-us', 'aboutus', 'company', 'who-we-are', 'team', 'leadership',
+    'imprint', 'impressum', 'support', 'connect',
+)
 
 EMAIL_REGEX = re.compile(r'\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,12}\b')
+OBFUSCATED_EMAIL_REGEX = re.compile(
+    r'\b([a-zA-Z0-9._%+\-]+)\s*(?:\[at\]|\(at\)|\bat\b)\s*([a-zA-Z0-9.\-]+)\s*(?:\[dot\]|\(dot\)|\bdot\b)\s*([a-zA-Z]{2,10})\b',
+    re.IGNORECASE,
+)
+CFEMAIL_HREF_REGEX = re.compile(r'/cdn-cgi/l/email-protection#([0-9a-fA-F]+)')
 PHONE_REGEX = re.compile(
     r'(?:\+\d{1,3}[\s.\-()]*)?(?:\(?\d{2,4}\)?[\s.\-]+)\d{3,4}[\s.\-]\d{3,5}(?:[\s.\-]\d{1,4})?'
 )
+INTL_COMPACT_PHONE_REGEX = re.compile(r'(?<!\d)(?:\+\d{1,3}[\s.\-]?(?:\(\d+\)[\s.\-]?)?[\d\s.\-()]{7,18}\d)(?!\d)')
+JSON_LD_PHONE_KEY_RE = re.compile(r'"telephone"\s*:\s*"([^"]{7,35})"')
+JSON_LD_EMAIL_KEY_RE = re.compile(r'"email"\s*:\s*"([^"@\s]+@[^"\s]+\.[a-zA-Z]{2,12})"')
+
+MAX_DIRECT_ROLES_PER_SCAN = 6
 
 SOCIAL_PLATFORMS = (
     ('linkedin', re.compile(r'(?:^|\.)linkedin\.com/(?:company|school|in)/[A-Za-z0-9._\-/%]+', re.I), ('/share', '/feed/', '/learning/')),
@@ -233,11 +250,65 @@ def _rank_email(email: str, company_domain: str = '') -> tuple:
     return (-score, len(email), email.lower())
 
 
+def _decode_cfemail(hex_str: str) -> str:
+    """Decodes Cloudflare email-protection XOR hex strings present in HTML."""
+    try:
+        clean_hex = re.sub(r'[^0-9a-fA-F]', '', hex_str or '')
+        if len(clean_hex) < 4:
+            return ''
+        key = int(clean_hex[:2], 16)
+        chars = [chr(int(clean_hex[i:i + 2], 16) ^ key) for i in range(2, len(clean_hex), 2)]
+        return ''.join(chars).strip()
+    except Exception:
+        return ''
+
+
+def _add_phone(raw_val: str, phones: list, seen_phone_digits: set):
+    phone_val = _normalize_phone(raw_val)
+    if not phone_val:
+        return
+    digits = re.sub(r'\D', '', phone_val)
+    if digits not in seen_phone_digits:
+        seen_phone_digits.add(digits)
+        phones.append(phone_val)
+
+
+def _walk_json_ld(node, emails: set, phones: list, seen_phone_digits: set, social_links: dict):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            kl = str(k).lower()
+            if kl == 'email' and isinstance(v, str):
+                clean_em = v.replace('mailto:', '').strip()
+                if _is_valid_email(clean_em):
+                    emails.add(clean_em.lower())
+            elif kl in ('telephone', 'phone') and isinstance(v, str):
+                _add_phone(v, phones, seen_phone_digits)
+            elif kl == 'sameas':
+                urls = v if isinstance(v, list) else [v]
+                for u in urls:
+                    if isinstance(u, str):
+                        parsed = urlparse(u.strip())
+                        host_and_path = f"{parsed.netloc.lower()}{parsed.path}"
+                        for key, pattern, excluded_parts in SOCIAL_PLATFORMS:
+                            if pattern.search(host_and_path) and not any(ex in u.lower() for ex in excluded_parts):
+                                social_links.setdefault(key, _clean_social_url(u))
+                                break
+            elif isinstance(v, (dict, list)):
+                _walk_json_ld(v, emails, phones, seen_phone_digits, social_links)
+    elif isinstance(node, list):
+        for item in node:
+            _walk_json_ld(item, emails, phones, seen_phone_digits, social_links)
+
+
 def extract_website_contacts_from_soup(soup, base_url: str, company_domain: str = '') -> dict:
     """
     Extracts phones, emails, social media profiles, career page links, and
-    contact page URLs from a full HTML page BEFORE stripping header/nav/footer.
+    contact/about page URLs from full HTML BEFORE stripping header/nav/footer.
+    Inspects anchors, Cloudflare cfemail obfuscation, footer elements, JSON-LD
+    structured data, meta tags, and visible text across Contact/About/Footer.
     """
+    import json as _json
+
     emails = set()
     phones = []
     seen_phone_digits = set()
@@ -248,6 +319,39 @@ def extract_website_contacts_from_soup(soup, base_url: str, company_domain: str 
     base_host = urlparse(base_url).netloc.lower().lstrip('www.')
     target_domain = (company_domain or base_host).lower()
 
+    # 1. Inspect JSON-LD structured data scripts BEFORE script decomposition
+    for script_tag in soup.find_all('script'):
+        s_type = (script_tag.get('type') or '').lower()
+        raw_script = script_tag.string or script_tag.get_text() or ''
+        if 'ld+json' in s_type and raw_script.strip():
+            try:
+                parsed_ld = _json.loads(raw_script)
+                _walk_json_ld(parsed_ld, emails, phones, seen_phone_digits, social_links)
+            except Exception:
+                for em in JSON_LD_EMAIL_KEY_RE.findall(raw_script):
+                    if _is_valid_email(em):
+                        emails.add(em.lower())
+                for ph in JSON_LD_PHONE_KEY_RE.findall(raw_script):
+                    _add_phone(ph, phones, seen_phone_digits)
+
+    # 2. Inspect meta tags that expose contact emails or phone numbers
+    for meta_tag in soup.find_all('meta'):
+        m_key = (meta_tag.get('name') or meta_tag.get('property') or '').lower()
+        m_val = (meta_tag.get('content') or '').strip()
+        if not m_val:
+            continue
+        if 'email' in m_key and _is_valid_email(m_val):
+            emails.add(m_val.lower())
+        elif 'phone' in m_key:
+            _add_phone(m_val, phones, seen_phone_digits)
+
+    # 3. Inspect elements carrying Cloudflare email protection attribute
+    for cf_el in soup.select('[data-cfemail]'):
+        decoded = _decode_cfemail(cf_el.get('data-cfemail', ''))
+        if _is_valid_email(decoded):
+            emails.add(decoded.lower())
+
+    # 4. Inspect all links for mailto:, tel:, Cloudflare email links, socials, contact/about & careers
     for a_tag in soup.find_all('a', href=True):
         href = (a_tag.get('href') or '').strip()
         if not href or href.startswith('#') or href.lower().startswith('javascript:'):
@@ -256,6 +360,13 @@ def extract_website_contacts_from_soup(soup, base_url: str, company_domain: str 
         href_lower = href.lower()
         anchor_text = a_tag.get_text(' ', strip=True).lower()
 
+        cf_match = CFEMAIL_HREF_REGEX.search(href)
+        if cf_match:
+            decoded = _decode_cfemail(cf_match.group(1))
+            if _is_valid_email(decoded):
+                emails.add(decoded.lower())
+            continue
+
         if href_lower.startswith('mailto:'):
             addr = href.split(':', 1)[1].split('?', 1)[0].strip()
             if _is_valid_email(addr):
@@ -263,12 +374,7 @@ def extract_website_contacts_from_soup(soup, base_url: str, company_domain: str 
             continue
 
         if href_lower.startswith('tel:'):
-            phone_val = _normalize_phone(href)
-            if phone_val:
-                digits = re.sub(r'\D', '', phone_val)
-                if digits not in seen_phone_digits:
-                    seen_phone_digits.add(digits)
-                    phones.append(phone_val)
+            _add_phone(href, phones, seen_phone_digits)
             continue
 
         abs_url = urljoin(base_url, href)
@@ -290,40 +396,57 @@ def extract_website_contacts_from_soup(soup, base_url: str, company_domain: str 
         clean_host = host.lstrip('www.')
         is_same_site = bool(target_domain and (clean_host == target_domain or clean_host.endswith('.' + target_domain)))
         is_ats = any(ats in clean_host for ats in ATS_HOST_HINTS)
+        path_lower = parsed.path.lower()
 
-        if is_ats or (is_same_site and any(k in parsed.path.lower() or k in anchor_text for k in CAREER_LINK_KEYWORDS)):
+        # Prioritize contact/about URLs ahead of career links unless explicitly a career link
+        if is_ats or (
+            is_same_site
+            and not is_third_party_board_url(abs_url)
+            and any(k in path_lower or k in anchor_text for k in CAREER_LINK_KEYWORDS)
+        ):
             if abs_url not in career_urls and len(abs_url) <= 300:
                 career_urls.append(abs_url)
-        elif is_same_site and any(k in parsed.path.lower() or k in anchor_text for k in CONTACT_LINK_KEYWORDS):
+        elif is_same_site and any(k in path_lower or k in anchor_text for k in CONTACT_LINK_KEYWORDS):
             if abs_url not in contact_urls and len(abs_url) <= 300:
                 contact_urls.append(abs_url)
 
-    # Scan visible full-page text (header, footer, body) for emails & phones
-    # Exclude script/style/noscript for text regex scanning
+    # Sort contact URLs so explicit Contact pages come first, then About Us / Team / Imprint
+    contact_urls.sort(
+        key=lambda u: (
+            0 if 'contact' in u.lower() else (1 if 'about' in u.lower() else 2),
+            len(u),
+        )
+    )
+
+    # 5. Explicitly scan visible footer text first, then entire page text
     text_soup = BeautifulSoup(str(soup), 'html.parser')
     for hidden in text_soup(['script', 'style', 'noscript']):
         hidden.decompose()
-    full_text = text_soup.get_text(separator=' ', strip=True)
+
+    footer_text = ' '.join(f_tag.get_text(separator=' ', strip=True) for f_tag in text_soup.find_all('footer'))
+    full_text = f"{footer_text} {text_soup.get_text(separator=' ', strip=True)}".strip()
 
     for raw_email in EMAIL_REGEX.findall(full_text):
         if _is_valid_email(raw_email):
             emails.add(raw_email.lower())
 
+    for local_part, dom_name, tld in OBFUSCATED_EMAIL_REGEX.findall(full_text):
+        assembled = f"{local_part}@{dom_name}.{tld}".lower()
+        if _is_valid_email(assembled):
+            emails.add(assembled)
+
     for raw_phone in PHONE_REGEX.findall(full_text):
-        phone_val = _normalize_phone(raw_phone)
-        if phone_val:
-            digits = re.sub(r'\D', '', phone_val)
-            if digits not in seen_phone_digits:
-                seen_phone_digits.add(digits)
-                phones.append(phone_val)
+        _add_phone(raw_phone, phones, seen_phone_digits)
+    for raw_intl in INTL_COMPACT_PHONE_REGEX.findall(full_text):
+        _add_phone(raw_intl, phones, seen_phone_digits)
 
     ranked_emails = sorted(emails, key=lambda e: _rank_email(e, target_domain))
     return {
-        'phones': phones[:5],
-        'emails': ranked_emails[:8],
+        'phones': phones[:6],
+        'emails': ranked_emails[:10],
         'social_links': social_links,
         'career_urls': career_urls[:5],
-        'contact_urls': contact_urls[:5],
+        'contact_urls': contact_urls[:8],
     }
 
 
@@ -351,6 +474,8 @@ def _safe_get(url: str, timeout: int = 5):
 
 
 def _is_third_party_board(url: str) -> bool:
+    if is_third_party_board_url(url):
+        return True
     dom = normalize_company_domain(url or '')
     return bool(dom and any(board in dom for board in THIRD_PARTY_BOARD_DOMAINS))
 
@@ -370,14 +495,15 @@ def _fetch_html(url: str, timeout: int = 8) -> tuple[str, str]:
 
 
 def _save_scraped_contacts_to_lead(lead: EmployerLead, contact_info: dict) -> dict:
-    """Persists newly discovered phone, email, social links, careers_url, and LeadContact."""
+    """Persists newly discovered phone, email, social links, direct careers_url, and up to 2 LeadContacts."""
     phones = contact_info.get('phones') or []
-    emails = contact_info.get('emails') or []
+    raw_emails = contact_info.get('emails') or []
+    ranked_emails = sorted(set(raw_emails), key=lambda e: _rank_email(e, lead.domain or ''))
     social_links = contact_info.get('social_links') or {}
-    career_urls = contact_info.get('career_urls') or []
+    career_urls = [u for u in (contact_info.get('career_urls') or []) if not _is_third_party_board(u)]
 
     best_phone = phones[0] if phones else ''
-    best_email = emails[0] if emails else ''
+    best_email = ranked_emails[0] if ranked_emails else ''
     discovered_careers = career_urls[0] if career_urls else ''
 
     update_fields = []
@@ -387,7 +513,7 @@ def _save_scraped_contacts_to_lead(lead: EmployerLead, contact_info: dict) -> di
     if best_email and not lead.contact_email:
         lead.contact_email = best_email
         update_fields.append('contact_email')
-    if discovered_careers and not lead.careers_url:
+    if discovered_careers and (not lead.careers_url or _is_third_party_board(lead.careers_url)):
         lead.careers_url = discovered_careers[:200]
         update_fields.append('careers_url')
 
@@ -405,20 +531,22 @@ def _save_scraped_contacts_to_lead(lead: EmployerLead, contact_info: dict) -> di
     update_fields.append('last_scraped_at')
     lead.save(update_fields=update_fields)
 
-    # Create or enrich a contact record when an email or hiring channel is discovered
-    if best_email:
-        existing_contact = lead.contacts.filter(email__iexact=best_email).first()
+    # Create or enrich LeadContact records for up to top 2 distinct discovered company emails
+    for idx, email_addr in enumerate(ranked_emails[:2]):
+        existing_contact = lead.contacts.filter(email__iexact=email_addr).first()
         if not existing_contact:
-            local_part = best_email.split('@', 1)[0].lower()
+            local_part = email_addr.split('@', 1)[0].lower()
             is_hr = any(k in local_part for k in ('career', 'job', 'talent', 'recruit', 'hr', 'hiring'))
             LeadContact.objects.create(
                 lead=lead,
-                full_name='Talent Acquisition / HR Desk' if is_hr else f"{lead.company_name[:60]} Contact Desk",
+                full_name='Talent Acquisition / HR Desk' if is_hr else (
+                    f"{lead.company_name[:55]} Contact Desk" if idx == 0 else f"{lead.company_name[:45]} Info ({local_part[:18]})"
+                ),
                 job_title='Hiring & Talent Acquisition' if is_hr else 'General / Business Contact',
-                email=best_email,
+                email=email_addr,
                 phone=best_phone[:50] if best_phone else '',
                 linkedin_url=existing_socials.get('linkedin', ''),
-                is_primary=not lead.contacts.filter(is_primary=True).exists(),
+                is_primary=(idx == 0 and not lead.contacts.filter(is_primary=True).exists()),
                 verification_status=LeadContact.VerificationStatus.UNVERIFIED,
             )
 
@@ -430,46 +558,151 @@ def _save_scraped_contacts_to_lead(lead: EmployerLead, contact_info: dict) -> di
     }
 
 
+NON_JOB_LINE_RE = re.compile(
+    r'\b(?:solutions?\s+for|services?\s+for|platform\s+for|learn\s+more|read\s+more|about\s+us|'
+    r'contact\s+us|our\s+(?:services|team|story|mission|solutions)|privacy\s+policy|terms\s+of|why\s+|'
+    r'how\s+we|trusted\s+by|built\s+for|designed\s+for)\b',
+    re.IGNORECASE,
+)
+
+JOB_BOARD_PAGE_SIGNALS = (
+    'browse all jobs', 'browse remote jobs', 'find remote jobs', 'featured remote jobs',
+    'post a job', 'jobs at companies', 'remote companies hiring', 'search thousands of jobs',
+)
+
+
+def _is_plausible_job_title_element(el, text: str, page_is_careers: bool) -> bool:
+    """Filters out marketing paragraphs/sentences so only authentic vacancy headings/links are extracted."""
+    if not text or len(text) > 90 or len(text) < 5:
+        return False
+    # Full prose sentences ending in periods are marketing copy, not job titles
+    if text.endswith('.'):
+        return False
+    if NON_JOB_LINE_RE.search(text):
+        return False
+    # On non-career homepages, only inspect headings or explicit job-URL anchors, never generic <p>/<li> blurbs
+    if not page_is_careers:
+        if el.name in ('p', 'li'):
+            return False
+        if el.name == 'a':
+            href = (el.get('href') or '').lower()
+            if not any(k in href for k in ('career', 'job', 'opening', 'position', 'vacancy', 'apply', 'greenhouse', 'lever', 'workable', 'ashby')):
+                return False
+    return True
+
+
+def _extract_roles_from_html_pages(pages: list[tuple[str, str, bool]], lead: EmployerLead) -> tuple[list, bool]:
+    """
+    Extracts direct company vacancies from fetched HTML pages.
+    Returns (detected_roles, is_job_board_overload).
+    """
+    # If dedicated career pages were fetched with content, prefer extracting roles from them rather than marketing homepages
+    career_pages = [p for p in pages if p[2]]
+    scan_targets = career_pages if career_pages else pages
+
+    detected_roles = []
+    seen_titles = set()
+    board_signal_hits = 0
+
+    for page_url, html_content, page_is_careers in scan_targets:
+        soup = BeautifulSoup(html_content, 'html.parser')
+        for tag in soup(['script', 'style', 'nav', 'footer', 'noscript']):
+            tag.decompose()
+
+        page_text = soup.get_text(separator=' ', strip=True)
+        page_lower = page_text.lower()
+        if any(sig in page_lower for sig in JOB_BOARD_PAGE_SIGNALS):
+            board_signal_hits += 1
+
+        extracted_page_skills = extract_skills_from_text(page_text)
+        candidate_elements = soup.find_all(['h1', 'h2', 'h3', 'h4', 'h5', 'a', 'p', 'li'])
+
+        for el in candidate_elements:
+            text = el.get_text(strip=True)
+            if not _is_plausible_job_title_element(el, text, page_is_careers):
+                continue
+
+            for role_category, regex in ROLE_PATTERNS:
+                if regex.search(text):
+                    title = re.sub(r'[\r\n\t]+', ' ', text.strip())[:150]
+                    norm_title = title.lower()
+                    if norm_title not in seen_titles:
+                        seen_titles.add(norm_title)
+                        job_link = el.get('href') if el.name == 'a' else ''
+                        if job_link and not job_link.startswith(('http://', 'https://')):
+                            job_link = urljoin(page_url, job_link)
+                        detected_roles.append({
+                            'title': title,
+                            'category': role_category,
+                            'skills': extracted_page_skills[:6],
+                            'url': job_link or page_url,
+                        })
+                    break
+
+    distinct_categories = {r['category'] for r in detected_roles}
+    is_board_overload = (len(detected_roles) > 12 and len(distinct_categories) >= 4) or (
+        board_signal_hits > 0 and len(detected_roles) > 8
+    )
+    if is_board_overload:
+        return [], True
+
+    return detected_roles[:MAX_DIRECT_ROLES_PER_SCAN], False
+
+
 def inspect_lead_career_page(lead: EmployerLead, target_url: str = None, enrich_contacts: bool = True) -> dict:
     """
-    Fetches and inspects an employer's website and career page to:
-    1) Extract company contact details (phone numbers, HR/contact emails, social media profiles).
-    2) Auto-discover the careers / jobs URL if missing.
-    3) Detect active vacancies & skills across Healthcare, IT, Finance, and BPO.
+    Thoroughly scans an employer's direct website (homepage + footer + Contact +
+    About Us + Careers pages) to:
+    1) Extract phones, contact/HR emails, and social media profiles across Footer, Contact & About Us pages.
+    2) Auto-discover the company's own direct careers / jobs URL (skipping third-party job boards).
+    3) Detect focused direct-hire vacancies & skills without importing multi-company job-board feeds.
     """
     if BeautifulSoup is None:
         return {'success': False, 'error': 'beautifulsoup4 is required for career page inspection. Please run pip install -r requirements.txt.'}
 
+    base_root = ''
+    if lead.website and not _is_third_party_board(lead.website):
+        base_root = lead.website if lead.website.startswith(('http://', 'https://')) else f"https://{lead.website}"
+    elif lead.domain and not _is_third_party_board(lead.domain):
+        base_root = f"https://{lead.domain}"
+
     if target_url:
-        url = target_url
-    elif lead.careers_url and not (_is_third_party_board(lead.careers_url) and lead.website):
+        if _is_third_party_board(target_url):
+            url = base_root
+        else:
+            url = target_url
+    elif lead.careers_url and not _is_third_party_board(lead.careers_url):
         url = lead.careers_url
     else:
-        url = lead.website or lead.careers_url
+        url = base_root
+
     if not url:
-        return {'success': False, 'error': 'No website or careers URL specified for this employer.'}
+        return {'success': False, 'error': 'No direct employer website or careers URL available (skipped third-party job board link).'}
 
     if not url.startswith('http://') and not url.startswith('https://'):
         url = f"https://{url}"
 
     html_content = ''
+    final_url = url
     try:
         response = _safe_get(url, timeout=6)
-        if response.status_code == 200:
+        if response.status_code == 200 and response.text:
             html_content = response.text
-        else:
-            # If careers_url failed or returned 404, try homepage/careers fallback
-            if not target_url and lead.website and url != lead.website:
-                fallback_url = lead.website.rstrip('/') + '/careers'
-                _, html_content = _fetch_html(fallback_url, timeout=5)
+            resp_u = getattr(response, 'url', None)
+            if isinstance(resp_u, str) and resp_u.startswith('http'):
+                final_url = resp_u
+        elif not target_url and base_root and url.rstrip('/').lower() != base_root.rstrip('/').lower():
+            fallback_url = base_root.rstrip('/') + '/careers'
+            fu, html_content = _fetch_html(fallback_url, timeout=5)
+            if html_content:
+                url = fu or fallback_url
+                final_url = url
+            else:
+                fu, html_content = _fetch_html(base_root, timeout=5)
                 if html_content:
-                    url = fallback_url
-                else:
-                    _, html_content = _fetch_html(lead.website, timeout=5)
-                    if html_content:
-                        url = lead.website
+                    url = fu or base_root
+                    final_url = url
     except Exception as e:
-        # Advance last_scraped_at so unreachable domains rotate to the back of the daily crawl queue
         lead.last_scraped_at = timezone.now()
         lead.save(update_fields=['last_scraped_at'])
         logger.info(f"Skipped unreachable site {url} ({type(e).__name__})")
@@ -480,93 +713,101 @@ def inspect_lead_career_page(lead: EmployerLead, target_url: str = None, enrich_
         lead.save(update_fields=['last_scraped_at'])
         return {'success': False, 'error': f"Could not retrieve webpage content from {url}."}
 
-    full_soup = BeautifulSoup(html_content, 'html.parser')
-    contact_bundle = extract_website_contacts_from_soup(full_soup, url, lead.domain or '')
+    def _is_career_url(u: str) -> bool:
+        path = urlparse(u).path.lower()
+        host = urlparse(u).netloc.lower()
+        return any(ats in host for ats in ATS_HOST_HINTS) or any(k in path for k in CAREER_LINK_KEYWORDS)
 
-    # If contacts/social profiles or careers links weren't on this page, also crawl homepage & discovered contact subpages
+    fetched_pages = [(final_url, html_content, _is_career_url(final_url))]
+    full_soup = BeautifulSoup(html_content, 'html.parser')
+    contact_bundle = extract_website_contacts_from_soup(full_soup, final_url, lead.domain or '')
+
+    def _merge_contact_info(info: dict):
+        for ph in info['phones']:
+            if ph not in contact_bundle['phones']:
+                contact_bundle['phones'].append(ph)
+        for em in info['emails']:
+            if em not in contact_bundle['emails']:
+                contact_bundle['emails'].append(em)
+        for plat, slink in info['social_links'].items():
+            contact_bundle['social_links'].setdefault(plat, slink)
+        for curl in info['career_urls']:
+            if curl not in contact_bundle['career_urls']:
+                contact_bundle['career_urls'].append(curl)
+        for cturl in info['contact_urls']:
+            if cturl not in contact_bundle['contact_urls']:
+                contact_bundle['contact_urls'].append(cturl)
+
+    visited = {final_url.rstrip('/').lower(), url.rstrip('/').lower()}
+
     if enrich_contacts:
         subpages_to_visit = []
-        base_root = lead.website if (lead.website and lead.website.startswith('http')) else (f"https://{lead.domain}" if lead.domain else '')
-        normalized_current = url.rstrip('/').lower()
 
-        if base_root and base_root.rstrip('/').lower() != normalized_current:
-            if not contact_bundle['phones'] or not contact_bundle['emails'] or not contact_bundle['social_links']:
-                subpages_to_visit.append(base_root)
+        # Step A: Always visit company homepage first if scan started on a /careers subpage (captures site footer & nav links)
+        if base_root and base_root.rstrip('/').lower() not in visited:
+            f_home, home_html = _fetch_html(base_root, timeout=6)
+            home_norm = (f_home or base_root).rstrip('/').lower()
+            visited.add(base_root.rstrip('/').lower())
+            visited.add(home_norm)
+            if home_html:
+                fetched_pages.append((f_home or base_root, home_html, False))
+                home_soup = BeautifulSoup(home_html, 'html.parser')
+                home_info = extract_website_contacts_from_soup(home_soup, f_home or base_root, lead.domain or '')
+                _merge_contact_info(home_info)
 
+        # Step B: Queue all discovered Contact, About Us, Team & Imprint pages
         for c_url in contact_bundle['contact_urls']:
-            if c_url.rstrip('/').lower() != normalized_current and c_url not in subpages_to_visit:
+            norm_c = c_url.rstrip('/').lower()
+            if norm_c not in visited and c_url not in subpages_to_visit:
                 subpages_to_visit.append(c_url)
 
-        visited = {normalized_current}
-        for sub_url in subpages_to_visit[:2]:
-            if sub_url.rstrip('/').lower() in visited:
+        # Visit up to 3 discovered contact/about pages first
+        for sub_url in subpages_to_visit[:3]:
+            norm_sub = sub_url.rstrip('/').lower()
+            if norm_sub in visited:
                 continue
-            visited.add(sub_url.rstrip('/').lower())
-            final_sub_url, sub_html = _fetch_html(sub_url, timeout=6)
+            visited.add(norm_sub)
+            f_sub, sub_html = _fetch_html(sub_url, timeout=6)
             if sub_html:
+                fetched_pages.append((f_sub or sub_url, sub_html, False))
                 sub_soup = BeautifulSoup(sub_html, 'html.parser')
-                sub_info = extract_website_contacts_from_soup(sub_soup, final_sub_url or sub_url, lead.domain or '')
-                for ph in sub_info['phones']:
-                    if ph not in contact_bundle['phones']:
-                        contact_bundle['phones'].append(ph)
-                for em in sub_info['emails']:
-                    if em not in contact_bundle['emails']:
-                        contact_bundle['emails'].append(em)
-                for plat, slink in sub_info['social_links'].items():
-                    contact_bundle['social_links'].setdefault(plat, slink)
-                for curl in sub_info['career_urls']:
-                    if curl not in contact_bundle['career_urls']:
-                        contact_bundle['career_urls'].append(curl)
+                sub_info = extract_website_contacts_from_soup(sub_soup, f_sub or sub_url, lead.domain or '')
+                _merge_contact_info(sub_info)
 
-        # If a career URL was discovered while scanning the homepage, inspect it too for open roles
-        if contact_bundle['career_urls'] and url.rstrip('/').lower() == (base_root or '').rstrip('/').lower():
-            career_target = contact_bundle['career_urls'][0]
+        # Step C: If phones or emails are still incomplete, probe common standard /contact and /about URLs
+        if base_root and (not contact_bundle['phones'] or not contact_bundle['emails']):
+            for suffix in ('/contact', '/contact-us', '/about', '/about-us'):
+                if len(visited) >= 7:
+                    break
+                probe_url = base_root.rstrip('/') + suffix
+                if probe_url.rstrip('/').lower() in visited:
+                    continue
+                visited.add(probe_url.rstrip('/').lower())
+                f_probe, probe_html = _fetch_html(probe_url, timeout=5)
+                if probe_html:
+                    fetched_pages.append((f_probe or probe_url, probe_html, False))
+                    probe_soup = BeautifulSoup(probe_html, 'html.parser')
+                    probe_info = extract_website_contacts_from_soup(probe_soup, f_probe or probe_url, lead.domain or '')
+                    _merge_contact_info(probe_info)
+                    if contact_bundle['phones'] and contact_bundle['emails']:
+                        break
+
+        # Step D: Visit discovered direct /careers page (if not already visited)
+        direct_careers = [c for c in contact_bundle['career_urls'] if not _is_third_party_board(c)]
+        if direct_careers:
+            career_target = direct_careers[0]
             if career_target.rstrip('/').lower() not in visited:
-                _, career_html = _fetch_html(career_target, timeout=6)
+                visited.add(career_target.rstrip('/').lower())
+                f_car, career_html = _fetch_html(career_target, timeout=6)
                 if career_html:
-                    html_content = html_content + "\n" + career_html
-                    full_soup = BeautifulSoup(html_content, 'html.parser')
+                    fetched_pages.append((f_car or career_target, career_html, True))
+                    car_soup = BeautifulSoup(career_html, 'html.parser')
+                    car_info = extract_website_contacts_from_soup(car_soup, f_car or career_target, lead.domain or '')
+                    _merge_contact_info(car_info)
 
     saved_contacts = _save_scraped_contacts_to_lead(lead, contact_bundle)
 
-    # Remove script, style, nav, footer tags AFTER contact/social/career extraction
-    for tag in full_soup(['script', 'style', 'nav', 'footer', 'noscript']):
-        tag.decompose()
-
-    detected_roles = []
-    page_text = full_soup.get_text(separator=' ', strip=True)
-    extracted_page_skills = extract_skills_from_text(page_text)
-
-    # Inspect headers and links that often contain job titles
-    candidate_elements = full_soup.find_all(['h1', 'h2', 'h3', 'h4', 'h5', 'a', 'p', 'li'])
-
-    seen_titles = set()
-    for el in candidate_elements:
-        text = el.get_text(strip=True)
-        if not text or len(text) > 90 or len(text) < 5:
-            continue
-
-        for role_category, regex in ROLE_PATTERNS:
-            match = regex.search(text)
-            if match:
-                title = text.strip()
-                title = re.sub(r'[\r\n\t]+', ' ', title)[:150]
-                norm_title = title.lower()
-
-                if norm_title not in seen_titles:
-                    seen_titles.add(norm_title)
-                    job_link = el.get('href') if el.name == 'a' else ''
-                    if job_link and not job_link.startswith('http'):
-                        base_domain = f"https://{lead.domain}"
-                        job_link = base_domain.rstrip('/') + '/' + job_link.lstrip('/')
-
-                    detected_roles.append({
-                        'title': title,
-                        'category': role_category,
-                        'skills': extracted_page_skills[:6],
-                        'url': job_link or url
-                    })
-                break
+    detected_roles, is_board_overload = _extract_roles_from_html_pages(fetched_pages, lead)
 
     # Record or update detected vacancies in database
     created_count = 0
@@ -597,7 +838,8 @@ def inspect_lead_career_page(lead: EmployerLead, target_url: str = None, enrich_
     new_fit = compute_lead_reverse_matches(lead)
 
     # Log CRM Activity
-    if detected_roles or saved_contacts['phone'] or saved_contacts['contact_email'] or saved_contacts['social_links']:
+    scanned_paths = [urlparse(p[0]).path or '/' for p in fetched_pages]
+    if is_board_overload or detected_roles or saved_contacts['phone'] or saved_contacts['contact_email'] or saved_contacts['social_links']:
         contact_notes = []
         if saved_contacts['phone']:
             contact_notes.append(f"Phone: {saved_contacts['phone']}")
@@ -606,12 +848,14 @@ def inspect_lead_career_page(lead: EmployerLead, target_url: str = None, enrich_
         if saved_contacts['social_links']:
             contact_notes.append(f"Socials: {', '.join(saved_contacts['social_links'].keys())}")
         contact_summary = " | ".join(contact_notes) if contact_notes else "No new contact metadata"
+        board_note = " (Skipped multi-company job-board role flood.)" if is_board_overload else ""
         CRMActivity.objects.create(
             lead=lead,
             activity_type=CRMActivity.ActivityType.NOTE,
-            summary=f"Automated scan completed: {len(detected_roles)} active vacancy signal(s) detected",
+            summary=f"Automated scan completed: {len(detected_roles)} direct vacancy signal(s) detected",
             details=(
-                f"Scanned URL: {url}. New vacancies added: {created_count}. "
+                f"Scanned pages ({len(fetched_pages)}): {', '.join(scanned_paths[:6])}. "
+                f"New vacancies added: {created_count}.{board_note} "
                 f"Contacts: {contact_summary}. Hiring Intent: {new_intent}/100, Talent Fit: {new_fit}/100."
             )
         )
@@ -619,8 +863,11 @@ def inspect_lead_career_page(lead: EmployerLead, target_url: str = None, enrich_
     return {
         'success': True,
         'url_scanned': url,
+        'pages_scanned_count': len(fetched_pages),
+        'pages_scanned': scanned_paths[:6],
         'vacancies_detected': len(detected_roles),
         'new_vacancies_added': created_count,
+        'skipped_job_board_flood': is_board_overload,
         'roles': [r['title'] for r in detected_roles],
         'phone': saved_contacts['phone'],
         'contact_email': saved_contacts['contact_email'],

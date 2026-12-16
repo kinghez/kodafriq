@@ -13,6 +13,7 @@ from .base import (
     classify_industry_vertical,
     extract_search_tokens,
     infer_country_from_location,
+    is_direct_employer_candidate,
     is_worldwide_location,
     query_match_score,
     suggest_company_domain,
@@ -111,6 +112,8 @@ class LinkedInJobsConnector(BaseSourcingConnector):
                         suggested_domain = suggest_company_domain(company_name)
                         if not suggested_domain:
                             continue
+                        if not is_direct_employer_candidate(company_name, suggested_domain, job_title):
+                            continue
 
                         country_val = infer_country_from_location(
                             loc_text,
@@ -123,7 +126,7 @@ class LinkedInJobsConnector(BaseSourcingConnector):
                             'company_name': company_name,
                             'domain': suggested_domain,
                             'website': f"https://www.{suggested_domain}",
-                            'careers_url': job_url or f"https://www.linkedin.com/company/{clean_slug}/jobs",
+                            'careers_url': '',
                             'city': loc_text,
                             'country': country_val,
                             'industry_vertical': vertical,

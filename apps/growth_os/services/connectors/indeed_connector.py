@@ -12,6 +12,7 @@ from .base import (
     classify_industry_vertical,
     extract_search_tokens,
     infer_country_from_location,
+    is_direct_employer_candidate,
     is_worldwide_location,
     query_match_score,
     suggest_company_domain,
@@ -110,6 +111,8 @@ class IndeedJobsConnector(BaseSourcingConnector):
                     suggested_domain = suggest_company_domain(company_name)
                     if not suggested_domain:
                         continue
+                    if not is_direct_employer_candidate(company_name, suggested_domain, job_title):
+                        continue
 
                     vertical = classify_industry_vertical(f"{job_title} {clean_q}")
                     country_val = infer_country_from_location(loc_text, fallback='Worldwide' if is_worldwide_location(location) else location)
@@ -119,7 +122,7 @@ class IndeedJobsConnector(BaseSourcingConnector):
                         'company_name': company_name,
                         'domain': suggested_domain,
                         'website': f"https://www.{suggested_domain}",
-                        'careers_url': job_href or f"https://{host}/cmp/{clean_slug}/jobs",
+                        'careers_url': '',
                         'city': loc_text,
                         'country': country_val,
                         'industry_vertical': vertical,

@@ -611,6 +611,7 @@ class LeadScanCareersView(StaffRequiredMixin, View):
         if result.get('success'):
             vac_count = result.get('vacancies_detected', 0)
             new_count = result.get('new_vacancies_added', 0)
+            pages_count = result.get('pages_scanned_count', 1)
             intent = result.get('intent_score', lead.hiring_intent_score)
             fit = result.get('fit_score', lead.talent_fit_score)
             contact_bits = []
@@ -620,10 +621,11 @@ class LeadScanCareersView(StaffRequiredMixin, View):
                 contact_bits.append(f"Email: {result['contact_email']}")
             if result.get('social_links'):
                 contact_bits.append(f"Socials: {', '.join(result['social_links'].keys())}")
-            contact_msg = f" Scraped contacts ({'; '.join(contact_bits)})." if contact_bits else ""
+            contact_msg = f" Scraped contacts ({'; '.join(contact_bits)})." if contact_bits else " No direct phone or email exposed on scanned pages."
+            flood_msg = " Skipped multi-company job-board role feed." if result.get('skipped_job_board_flood') else ""
             messages.success(
                 request,
-                f"Website & career scan completed for {lead.company_name}! Found {vac_count} vacancy signals ({new_count} new).{contact_msg} "
+                f"Website & career scan completed across {pages_count} page(s) for {lead.company_name}! Found {vac_count} direct vacancy signal(s) ({new_count} new).{contact_msg}{flood_msg} "
                 f"Hiring Intent is now {intent}/100, Talent Fit is {fit}/100 (Tier {lead.priority_tier})."
             )
         else:

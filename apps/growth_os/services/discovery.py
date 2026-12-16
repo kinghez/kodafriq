@@ -27,6 +27,8 @@ from apps.growth_os.services.connectors.base import (
     classify_industry_vertical,
     extract_search_tokens,
     infer_country_from_location,
+    is_direct_employer_candidate,
+    is_third_party_board_url,
     is_worldwide_location,
     location_matches,
     query_match_score,
@@ -713,6 +715,9 @@ def _search_duckduckgo_web(search_q: str, query_text: str, country: str, limit: 
             title_text = a_tag.get_text(' ', strip=True)
             company_name = re.split(r'\s+[-|—:]\s+', title_text)[0].strip()[:120] or domain.split('.')[0].capitalize()
 
+            if not is_direct_employer_candidate(company_name, domain, f"{title_text} {snippet}"):
+                continue
+
             rel_score = query_match_score(
                 f"{company_name} {title_text} {snippet} {domain}",
                 tokens,
@@ -788,6 +793,8 @@ def search_healthcare_employers(query: str, limit: int = 25, country: str = 'Wor
                         snippet = item.get('snippet', '')
                         title_raw = item.get('title', '')
                         comp_name = title_raw.split(' - ')[0].split(' | ')[0].strip()
+                        if not is_direct_employer_candidate(comp_name, domain, f"{title_raw} {snippet}"):
+                            continue
                         rel_score = query_match_score(f"{comp_name} {title_raw} {snippet} {domain}", tokens, full_query=clean_query)
                         if tokens and rel_score == 0:
                             continue
@@ -827,6 +834,8 @@ def search_healthcare_employers(query: str, limit: int = 25, country: str = 'Wor
                         snippet = r.get('snippet', '')
                         title_raw = r.get('title', '')
                         comp_name = title_raw.split(' - ')[0].split(' | ')[0].strip()
+                        if not is_direct_employer_candidate(comp_name, domain, f"{title_raw} {snippet}"):
+                            continue
                         rel_score = query_match_score(f"{comp_name} {title_raw} {snippet} {domain}", tokens, full_query=clean_query)
                         if tokens and rel_score == 0:
                             continue
@@ -920,7 +929,13 @@ def import_discovered_lead(data: dict, assigned_staff=None, scrape_website: bool
         raise ValueError("Invalid company domain for ingestion.")
 
     company_name = (data.get('company_name') or '').strip() or domain.split('.')[0].capitalize()
+    if not is_direct_employer_candidate(company_name, domain, data.get('snippet', '')):
+        raise ValueError(f"Skipped '{company_name}': identified as a job board or staffing intermediary rather than a direct employer.")
+
     website = data.get('website') or f"https://{domain}"
+    raw_careers = (data.get('careers_url') or '').strip()
+    if is_third_party_board_url(raw_careers):
+        raw_careers = ''
     raw_country = (data.get('country') or '').strip() or 'Worldwide'
     social_links = data.get('social_links') if isinstance(data.get('social_links'), dict) else {}
 
@@ -929,7 +944,7 @@ def import_discovered_lead(data: dict, assigned_staff=None, scrape_website: bool
         defaults={
             'company_name': company_name,
             'website': website,
-            'careers_url': data.get('careers_url', ''),
+            'careers_url': raw_careers[:200],
             'phone': (data.get('phone') or '')[:80],
             'contact_email': data.get('contact_email') or '',
             'social_links': social_links,
@@ -946,8 +961,8 @@ def import_discovered_lead(data: dict, assigned_staff=None, scrape_website: bool
 
     if not created:
         updated_fields = []
-        if not lead.careers_url and data.get('careers_url'):
-            lead.careers_url = data['careers_url'][:200]
+        if (not lead.careers_url or is_third_party_board_url(lead.careers_url)) and raw_careers:
+            lead.careers_url = raw_careers[:200]
             updated_fields.append('careers_url')
         if not lead.city and data.get('city'):
             lead.city = data['city'][:100]

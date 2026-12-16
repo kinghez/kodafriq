@@ -7,15 +7,69 @@ from urllib.parse import urlparse
 from apps.growth_os.models import EmployerLead, normalize_company_domain
 
 AGGREGATOR_DOMAINS = (
-    'linkedin.com', 'indeed.com', 'glassdoor.com', 'ziprecruiter.com',
-    'remotive.com', 'arbeitnow.com', 'jobicy.com', 'himalayas.app', 'remoteok.com',
+    'linkedin.com', 'indeed.com', 'indeed.co.uk', 'indeed.ca', 'glassdoor.com', 'glassdoor.co.uk',
+    'ziprecruiter.com', 'remotive.com', 'arbeitnow.com', 'jobicy.com', 'himalayas.app', 'remoteok.com',
     'wellfound.com', 'angel.co', 'monster.com', 'careerbuilder.com', 'simplyhired.com',
     'greenhouse.io', 'lever.co', 'workable.com', 'bamboohr.com', 'ashbyhq.com',
     'smartrecruiters.com', 'myworkdayjobs.com', 'icims.com', 'recruitee.com',
     'personio.de', 'personio.com', 'facebook.com', 'twitter.com', 'x.com',
     'instagram.com', 'youtube.com', 'wikipedia.org', 'wikimedia.org',
     'reddit.com', 'quora.com', 'yelp.com', 'dnb.com', 'zoominfo.com', 'crunchbase.com',
+    # Job boards, talent marketplaces, freelance networks, and large staffing intermediaries
+    'talentwelove.com', 'talent.com', 'remoterocketship.com', 'weworkremotely.com',
+    'flexjobs.com', 'workingnomads.com', 'nodesk.co', 'dailyremote.com',
+    'toptal.com', 'crossover.com', 'turing.com', 'upwork.com', 'fiverr.com',
+    'freelancer.com', 'mercor.com', 'outlier.ai', 'dataannotation.tech',
+    'snaphunt.com', 'otta.com', 'hired.com', 'usebraintrust.com', 'braintrust.com',
+    'lemon.io', 'arc.dev', 'gun.io', 'roberthalf.com', 'randstad.com', 'adecco.com',
+    'manpower.com', 'kellyservices.com', 'michaelpage.com', 'hays.com', 'kforce.com',
+    'teksystems.com', 'insightglobal.com', 'aerotek.com', 'zippia.com', 'levels.fyi',
+    'jooble.org', 'adzuna.com', 'careerjet.com', 'remote.co', 'dynamitejobs.com',
 )
+
+THIRD_PARTY_BOARD_CAREER_HOSTS = (
+    'linkedin.com', 'indeed.', 'glassdoor.', 'remotive.com', 'arbeitnow.com',
+    'jobicy.com', 'himalayas.app', 'remoteok.com', 'ziprecruiter.com', 'wellfound.com',
+    'weworkremotely.com', 'flexjobs.com', 'jooble.', 'adzuna.', 'careerjet.',
+)
+
+NON_DIRECT_EMPLOYER_NAME_RE = re.compile(
+    r'\b(?:talent\s*(?:we\s*love|marketplace|network|exchange|scout)|'
+    r'job\s*board|job\s*portal|career\s*portal|remote\s*jobs|find\s*jobs|'
+    r'staffing\s*(?:agency|partners?|solutions|group)|recruitment\s*(?:agency|firm|platform)|'
+    r'recruiting\s*(?:agency|firm|platform)|headhunt(?:er|ers|ing)|executive\s*search|'
+    r'employment\s*agency|talent\s*agency|job\s*aggregator)\b',
+    re.IGNORECASE,
+)
+
+NON_DIRECT_SNIPPET_RE = re.compile(
+    r'\b(?:post\s+a\s+job|browse\s+(?:all|thousands\s+of)\s+jobs|find\s+remote\s+jobs|'
+    r'job\s+aggregator|staffing\s+agency|recruitment\s+marketplace|hire\s+freelancers)\b',
+    re.IGNORECASE,
+)
+
+
+def is_third_party_board_url(url: str) -> bool:
+    if not url:
+        return False
+    host = urlparse(url.strip()).netloc.lower().lstrip('www.')
+    return any(b in host for b in THIRD_PARTY_BOARD_CAREER_HOSTS)
+
+
+def is_direct_employer_candidate(company_name: str, domain: str = '', text: str = '') -> bool:
+    """
+    Returns False for job boards, recruiting marketplaces, freelance exchanges,
+    and external staffing intermediaries so GrowthOS only stores direct employers.
+    """
+    clean_dom = normalize_company_domain(domain or '')
+    if clean_dom and any(clean_dom == agg or clean_dom.endswith('.' + agg) for agg in AGGREGATOR_DOMAINS):
+        return False
+    name_and_dom = f"{(company_name or '').strip()} {clean_dom}".strip()
+    if name_and_dom and NON_DIRECT_EMPLOYER_NAME_RE.search(name_and_dom):
+        return False
+    if text and NON_DIRECT_SNIPPET_RE.search(text):
+        return False
+    return True
 
 COUNTRY_HINTS = [
     (('united kingdom', 'london', 'manchester', 'birmingham', 'uk ', ', uk', 'england', 'scotland', 'leeds', 'bristol'), 'United Kingdom'),
