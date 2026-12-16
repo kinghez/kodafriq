@@ -27,7 +27,8 @@ class CustomUserAdmin(UserAdmin):
     ordering = ('-created_at',)
     actions = [
         'resend_verification_emails', 'suspend_selected_users', 'reactivate_selected_users',
-        'grant_all_dashboard_permissions', 'grant_financial_dashboard_permissions', 'reset_dashboard_permissions'
+        'grant_all_dashboard_permissions', 'grant_financial_dashboard_permissions',
+        'grant_growth_os_dashboard_permission', 'reset_dashboard_permissions'
     ]
     
     fieldsets = UserAdmin.fieldsets + (
@@ -69,6 +70,7 @@ class CustomUserAdmin(UserAdmin):
             'access_payments': 'Payments',
             'access_automation': 'Automation',
             'access_analytics': 'Analytics',
+            'access_growth_os': 'GrowthOS',
             'access_broadcasts': 'Broadcasts',
             'access_security_audit': 'Audit',
         }
@@ -94,6 +96,16 @@ class CustomUserAdmin(UserAdmin):
                 user.user_permissions.add(*perms)
                 count += 1
         self.message_user(request, f"Granted financial dashboard permissions to {count} staff account(s).", level=messages.SUCCESS)
+
+    @admin.action(description="Grant GrowthOS Acquisition Engine permission")
+    def grant_growth_os_dashboard_permission(self, request, queryset):
+        perms = Permission.objects.filter(content_type__app_label='dashboard', codename='access_growth_os')
+        count = 0
+        for user in queryset:
+            if user.is_staff or getattr(user, 'is_kodafriq_staff', False):
+                user.user_permissions.add(*perms)
+                count += 1
+        self.message_user(request, f"Granted GrowthOS Acquisition permission to {count} staff account(s).", level=messages.SUCCESS)
 
     @admin.action(description="Reset to default staff access (Dashboard & Control Panel only)")
     def reset_dashboard_permissions(self, request, queryset):

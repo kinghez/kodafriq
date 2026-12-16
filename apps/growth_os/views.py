@@ -60,18 +60,36 @@ from .services.crm_service import (
 )
 from apps.accounts.models import User, EmployerProfile, CandidateProfile
 from apps.contracts.models import Contract
+from apps.dashboard.permissions import staff_has_dashboard_perm
 
 
 class StaffRequiredMixin(LoginRequiredMixin, UserPassesTestMixin):
-    """Restricts view access strictly to authenticated Kodafriq staff/admin users."""
+    """
+    Restricts GrowthOS view access to superusers (unrestricted by default)
+    or Kodafriq staff explicitly granted `dashboard.access_growth_os`.
+    """
+    required_permission = 'dashboard.access_growth_os'
+
     def test_func(self):
-        user = self.request.user
-        return bool(user.is_authenticated and getattr(user, 'is_kodafriq_staff', False))
+        return staff_has_dashboard_perm(self.request.user, self.required_permission)
 
     def handle_no_permission(self):
         if not self.request.user.is_authenticated:
+            if _is_ajax_request(self.request):
+                return JsonResponse({'success': False, 'error': 'Authentication required.'}, status=401)
             return super().handle_no_permission()
-        messages.error(self.request, "Access restricted to Kodafriq Business Development & Platform Staff.")
+        if _is_ajax_request(self.request):
+            return JsonResponse(
+                {
+                    'success': False,
+                    'error': 'You do not have permission to access GrowthOS Acquisition. Please contact a superuser.',
+                },
+                status=403,
+            )
+        messages.error(
+            self.request,
+            "You do not have permission to access GrowthOS Acquisition. Please contact a superuser to grant access."
+        )
         return redirect('dashboard:staff')
 
 

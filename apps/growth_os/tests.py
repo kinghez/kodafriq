@@ -8,6 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.core.management import call_command
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission, Group
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from apps.accounts.models import CandidateProfile, EmployerProfile
@@ -34,6 +35,12 @@ from apps.growth_os.services.connectors import (
 )
 
 User = get_user_model()
+
+
+def _grant_growth_os_permission(user):
+    perm = Permission.objects.get(content_type__app_label='dashboard', codename='access_growth_os')
+    user.user_permissions.add(perm)
+    return user
 
 
 class GrowthOSModelTests(TestCase):
@@ -305,6 +312,7 @@ class GrowthOSViewTests(TestCase):
             password='Password123!',
             role=User.Role.STAFF
         )
+        _grant_growth_os_permission(self.staff_user)
         self.regular_candidate = User.objects.create_user(
             username='cand_user',
             email='cand@test.com',
@@ -332,6 +340,74 @@ class GrowthOSViewTests(TestCase):
         response = self.client.get(reverse('growth_os:dashboard'))
         self.assertEqual(response.status_code, 302)
         self.assertIn('/dashboard/staff/', response.url)
+
+    def test_staff_without_growth_os_permission_blocked(self):
+        """Staff users without dashboard.access_growth_os cannot access GrowthOS or see sidebar link."""
+        unpermitted_staff = User.objects.create_user(
+            username='no_growth_staff',
+            email='no_growth@kodafriq.com',
+            password='Password123!',
+            role=User.Role.STAFF,
+            is_staff=True,
+        )
+        self.client.login(username='no_growth_staff', password='Password123!')
+
+        dash_res = self.client.get(reverse('dashboard:staff'))
+        self.assertEqual(dash_res.status_code, 200)
+        self.assertNotContains(dash_res, '<span>GrowthOS Acquisition</span>')
+
+        for url in [
+            reverse('growth_os:dashboard'),
+            reverse('growth_os:pipeline_kanban'),
+            reverse('growth_os:outreach_queue'),
+            reverse('growth_os:discovery_hub'),
+        ]:
+            res = self.client.get(url)
+            self.assertEqual(res.status_code, 302)
+            self.assertIn('/dashboard/staff/', res.url)
+
+        ajax_res = self.client.post(
+            reverse('growth_os:pipeline_update_stage'),
+            data={'opportunity_id': '00000000-0000-0000-0000-000000000001', 'stage': 'STAGE_5_OUTREACH_SENT'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(ajax_res.status_code, 403)
+        self.assertFalse(ajax_res.json()['success'])
+
+    def test_staff_with_group_growth_os_permission_allowed(self):
+        """Staff users granted dashboard.access_growth_os via a Django Group can access GrowthOS."""
+        bd_group = Group.objects.create(name='GrowthOS BD Group')
+        perm = Permission.objects.get(content_type__app_label='dashboard', codename='access_growth_os')
+        bd_group.permissions.add(perm)
+
+        group_staff = User.objects.create_user(
+            username='group_growth_staff',
+            email='group_growth@kodafriq.com',
+            password='Password123!',
+            role=User.Role.STAFF,
+            is_staff=True,
+        )
+        group_staff.groups.add(bd_group)
+
+        self.client.login(username='group_growth_staff', password='Password123!')
+        dash_res = self.client.get(reverse('dashboard:staff'))
+        self.assertContains(dash_res, '<span>GrowthOS Acquisition</span>')
+        self.assertEqual(self.client.get(reverse('growth_os:dashboard')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('growth_os:pipeline_kanban')).status_code, 200)
+
+    def test_superuser_has_default_full_growth_os_access(self):
+        """Superusers have unrestricted default access to GrowthOS without explicit user_permissions."""
+        su = User.objects.create_superuser(
+            username='growth_superuser',
+            email='su@kodafriq.com',
+            password='Password123!',
+        )
+        self.client.force_login(su)
+        dash_res = self.client.get(reverse('dashboard:staff'))
+        self.assertEqual(dash_res.status_code, 200)
+        self.assertContains(dash_res, '<span>GrowthOS Acquisition</span>')
+        self.assertEqual(self.client.get(reverse('growth_os:dashboard')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('growth_os:pipeline_kanban')).status_code, 200)
 
     def test_staff_dashboard_view_success(self):
         """Staff user can access GrowthOS dashboard successfully."""
@@ -496,6 +572,7 @@ class GrowthOSPhase3OutreachTests(TestCase):
             password='Password123!',
             role=User.Role.STAFF
         )
+        _grant_growth_os_permission(self.staff_user)
 
         cand_user = User.objects.create_user(
             username='candidate_jane',
@@ -780,6 +857,7 @@ class Phase4KanbanAndConversionTests(TestCase):
             password='testpassword123',
             role=User.Role.STAFF
         )
+        _grant_growth_os_permission(self.staff_user)
         self.candidate_user = User.objects.create_user(
             username='cand_billing_star',
             email='star@kodafriq.com',
@@ -1092,6 +1170,7 @@ class GrowthOSPhase5AutomationTests(TestCase):
             password='testpassword123',
             role=User.Role.STAFF
         )
+        _grant_growth_os_permission(self.staff_user)
         self.client = Client()
         self.client.login(username='staff_p5', password='testpassword123')
 
@@ -1322,6 +1401,7 @@ class GrowthOSWorldwideDiscoveryAndScrapingTests(TestCase):
             password='Password123!',
             role=User.Role.STAFF,
         )
+        _grant_growth_os_permission(self.staff_user)
         self.client = Client()
         self.client.login(username='global_scout', password='Password123!')
 
@@ -1632,6 +1712,7 @@ class GrowthOSMobileResponsiveTemplateTests(TestCase):
             password='Password123!',
             role=User.Role.STAFF,
         )
+        _grant_growth_os_permission(self.staff_user)
         self.client.login(username='mobile_qa_staff', password='Password123!')
         self.lead = EmployerLead.objects.create(
             company_name='Mobile Health Billing Co',
@@ -1699,6 +1780,7 @@ class GrowthOSMatchingOpenRouterAndTemplateFixTests(TestCase):
             password='Password123!',
             role=User.Role.STAFF,
         )
+        _grant_growth_os_permission(self.staff_user)
         self.client.login(username='staff_openrouter', password='Password123!')
 
         # Candidate 1: Medical Coder & Billing Specialist (should NOT match EdgeTier software/support)

@@ -336,6 +336,7 @@ class StaffDashboardAccess(models.Model):
             ("access_analytics", "Can access staff analytics & reports"),
             ("access_broadcasts", "Can access broadcasts & alert center"),
             ("access_security_audit", "Can access security telemetry & audit logs"),
+            ("access_growth_os", "Can access GrowthOS acquisition engine"),
         ]
         verbose_name = "Dashboard Page Access Permission"
         verbose_name_plural = "Dashboard Page Access Permissions"

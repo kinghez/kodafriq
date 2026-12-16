@@ -1,4 +1,4 @@
-from django.contrib import admin
+from django.contrib import admin, messages
 from .models import AuditLog
 
 @admin.register(AuditLog)
@@ -73,7 +73,7 @@ class StaffDashboardAccessAdmin(admin.ModelAdmin):
     fields = ('username', 'email', 'role', 'is_staff', 'is_superuser', 'user_permissions')
     readonly_fields = ('username', 'email', 'role', 'is_staff', 'is_superuser')
     filter_horizontal = ('user_permissions',)
-    actions = ['grant_all_dashboard_permissions', 'grant_financial_permissions', 'reset_to_default_permissions']
+    actions = ['grant_all_dashboard_permissions', 'grant_financial_permissions', 'grant_growth_os_permissions', 'reset_to_default_permissions']
 
     def get_queryset(self, request):
         return super().get_queryset(request).filter(
@@ -119,6 +119,7 @@ class StaffDashboardAccessAdmin(admin.ModelAdmin):
             'access_payments': ('Payments', '#10b981'),
             'access_automation': ('Automation', '#8b5cf6'),
             'access_analytics': ('Analytics', '#ec4899'),
+            'access_growth_os': ('GrowthOS', '#006fe6'),
             'access_broadcasts': ('Broadcasts', '#14b8a6'),
             'access_security_audit': ('Audit Logs', '#ef4444'),
         }
@@ -150,6 +151,15 @@ class StaffDashboardAccessAdmin(admin.ModelAdmin):
             u.user_permissions.add(*perms)
             count += 1
         self.message_user(request, f"Granted Financial permissions to {count} staff member(s).", level=messages.SUCCESS)
+
+    @admin.action(description="Grant GrowthOS Acquisition Engine permission")
+    def grant_growth_os_permissions(self, request, queryset):
+        perms = Permission.objects.filter(content_type__app_label='dashboard', codename='access_growth_os')
+        count = 0
+        for u in queryset:
+            u.user_permissions.add(*perms)
+            count += 1
+        self.message_user(request, f"Granted GrowthOS Acquisition permission to {count} staff member(s).", level=messages.SUCCESS)
 
     @admin.action(description="Reset to default (Dashboard & Control Panel only)")
     def reset_to_default_permissions(self, request, queryset):

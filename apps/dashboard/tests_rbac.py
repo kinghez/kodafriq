@@ -36,7 +36,7 @@ class StaffDashboardRBACPermissionsTests(TestCase):
         )
 
     def test_permissions_exist_in_db(self):
-        """Verify all 8 granular dashboard permissions exist under 'dashboard' app label."""
+        """Verify all 9 granular dashboard permissions exist under 'dashboard' app label."""
         expected_codenames = [
             'access_notifications',
             'access_contracts',
@@ -46,6 +46,7 @@ class StaffDashboardRBACPermissionsTests(TestCase):
             'access_analytics',
             'access_broadcasts',
             'access_security_audit',
+            'access_growth_os',
         ]
         for codename in expected_codenames:
             exists = Permission.objects.filter(content_type__app_label='dashboard', codename=codename).exists()
@@ -72,6 +73,7 @@ class StaffDashboardRBACPermissionsTests(TestCase):
         self.assertNotIn('<span>Dispute Center</span>', content)
         self.assertNotIn('<span>Client Contracts</span>', content)
         self.assertNotIn('<span>Analytics &amp; Reports</span>', content)
+        self.assertNotIn('<span>GrowthOS Acquisition</span>', content)
         self.assertNotIn('<span>Broadcasts &amp; Alerts</span>', content)
         self.assertNotIn('Platform Security &amp; Audit', content)
 
@@ -88,6 +90,8 @@ class StaffDashboardRBACPermissionsTests(TestCase):
             reverse('contracts:dispute_list'),
             reverse('contracts:contract_list'),
             reverse('dashboard:staff_analytics'),
+            reverse('growth_os:dashboard'),
+            reverse('growth_os:pipeline_kanban'),
             reverse('notifications:admin_broadcast'),
             reverse('dashboard:staff_audit_logs'),
             reverse('dashboard:staff_visitors'),
@@ -132,8 +136,11 @@ class StaffDashboardRBACPermissionsTests(TestCase):
         # Other restricted pages remain locked
         self.assertNotIn('<span>Automation Hub</span>', dash_content)
         self.assertNotIn('<span>Dispute Center</span>', dash_content)
+        self.assertNotIn('<span>GrowthOS Acquisition</span>', dash_content)
         resp_auto = self.client.get(reverse('billing:automation_hub'))
         self.assertEqual(resp_auto.status_code, 302)
+        resp_growth = self.client.get(reverse('growth_os:dashboard'))
+        self.assertEqual(resp_growth.status_code, 302)
 
     def test_group_permission_assignment(self):
         """
@@ -174,6 +181,7 @@ class StaffDashboardRBACPermissionsTests(TestCase):
         self.assertIn('<span>Payments &amp; Payouts</span>', dash_content)
         self.assertIn('<span>Automation Hub</span>', dash_content)
         self.assertIn('<span>Analytics &amp; Reports</span>', dash_content)
+        self.assertIn('<span>GrowthOS Acquisition</span>', dash_content)
         self.assertIn('<span>Broadcasts &amp; Alerts</span>', dash_content)
         self.assertIn('<span>Control Panel</span>', dash_content)
         self.assertIn('Platform Security &amp; Audit', dash_content)
@@ -185,6 +193,8 @@ class StaffDashboardRBACPermissionsTests(TestCase):
             reverse('contracts:dispute_list'),
             reverse('contracts:contract_list'),
             reverse('dashboard:staff_analytics'),
+            reverse('growth_os:dashboard'),
+            reverse('growth_os:pipeline_kanban'),
             reverse('notifications:admin_broadcast'),
             reverse('dashboard:staff_audit_logs'),
             reverse('dashboard:staff_visitors'),
@@ -192,3 +202,47 @@ class StaffDashboardRBACPermissionsTests(TestCase):
         for url in restricted_urls:
             resp = self.client.get(url)
             self.assertEqual(resp.status_code, 200, f"Superuser should access {url}")
+
+    def test_growth_os_permission_grants_sidebar_and_views(self):
+        """
+        Granting dashboard.access_growth_os unlocks GrowthOS Acquisition in the
+        Admin Dashboard sidebar and routes while leaving other sections restricted.
+        """
+        self.client.login(username='desk_officer', password='testpassword123')
+        self.assertEqual(self.client.get(reverse('growth_os:dashboard')).status_code, 302)
+
+        perm_growth = Permission.objects.get(
+            content_type__app_label='dashboard', codename='access_growth_os'
+        )
+        self.staff_user.user_permissions.add(perm_growth)
+        self.staff_user = User.objects.get(pk=self.staff_user.pk)
+
+        dash_content = self.client.get(reverse('dashboard:staff')).content.decode('utf-8')
+        self.assertIn('<span>GrowthOS Acquisition</span>', dash_content)
+        self.assertEqual(self.client.get(reverse('growth_os:dashboard')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('growth_os:pipeline_kanban')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('billing:payments_hub')).status_code, 302)
+
+    def test_staff_dashboard_access_admin_includes_growth_os(self):
+        """Verify Django Admin StaffDashboardAccessAdmin includes access_growth_os and its bulk action."""
+        from django.contrib.admin.sites import AdminSite
+        from django.test import RequestFactory
+        from django.contrib.messages.storage.fallback import FallbackStorage
+        from apps.dashboard.admin import StaffDashboardAccessProxy, StaffDashboardAccessAdmin
+
+        model_admin = StaffDashboardAccessAdmin(StaffDashboardAccessProxy, AdminSite())
+        rf = RequestFactory()
+        req = rf.get('/admin/dashboard/staffdashboardaccessproxy/')
+        req.user = self.superuser
+        setattr(req, 'session', {})
+        setattr(req, '_messages', FallbackStorage(req))
+
+        field = StaffDashboardAccessProxy._meta.get_field('user_permissions')
+        formfield = model_admin.formfield_for_manytomany(field, req)
+        self.assertTrue(formfield.queryset.filter(codename='access_growth_os').exists())
+
+        qs = StaffDashboardAccessProxy.objects.filter(pk=self.staff_user.pk)
+        model_admin.grant_growth_os_permissions(req, qs)
+        refreshed = User.objects.get(pk=self.staff_user.pk)
+        self.assertTrue(refreshed.has_perm('dashboard.access_growth_os'))
+        self.assertIn('GrowthOS', model_admin.permitted_pages_display(refreshed))
