@@ -380,14 +380,23 @@ def sync_candidate_availability_to_growth(candidate_profile, performed_by=None, 
         for lead in active_leads:
             affected_leads[lead.id] = lead
 
-    # Recalculate intent and talent fit score ONCE per affected employer lead
-    for lead in affected_leads.values():
+    # Recalculate intent and talent fit score across up to max_leads leads synchronously
+    # so large lead directories never trigger Gunicorn 30s timeouts inside signals.
+    leads_to_evaluate = list(affected_leads.values())
+    if max_leads and max_leads > 0 and len(leads_to_evaluate) > max_leads:
+        leads_to_evaluate = sorted(
+            leads_to_evaluate,
+            key=lambda item: (item.hiring_intent_score, item.talent_fit_score),
+            reverse=True,
+        )[:max_leads]
+
+    for lead in leads_to_evaluate:
         lead.recalculate_intent_score()
         compute_lead_reverse_matches(lead)
 
     cand_name = candidate_profile.full_name or "Candidate"
     status_str = "Unavailable (Placed/Not Looking)" if is_unavailable else "Available"
-    summary = f"Candidate '{cand_name}' synced as {status_str}: {updated_matches} matches adjusted across {len(affected_leads)} leads."
+    summary = f"Candidate '{cand_name}' synced as {status_str}: {updated_matches} matches adjusted across {len(affected_leads)} leads."[:255]
 
     log = GrowthAutomationLog.objects.create(
         task_type=GrowthAutomationLog.TaskType.AVAILABILITY_SYNC,
@@ -401,7 +410,8 @@ def sync_candidate_availability_to_growth(candidate_profile, performed_by=None, 
             'candidate_name': cand_name,
             'is_unavailable': is_unavailable,
             'availability_status': candidate_profile.availability_status,
-            'affected_leads_count': len(affected_leads)
+            'affected_leads_count': len(affected_leads),
+            'recomputed_leads_count': len(leads_to_evaluate),
         }
     )
 

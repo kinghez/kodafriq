@@ -4,6 +4,7 @@ Handles stage transitions, pipeline metrics, and 1-click conversion from
 EmployerLead to Kodafriq EmployerProfile & Contract.
 """
 from decimal import Decimal
+import re
 import uuid
 import secrets
 from django.db import transaction
@@ -181,6 +182,23 @@ def get_kanban_board_data(sector=None, priority=None, staff=None, search_query=N
     }
 
 
+def _clean_field(value, max_len, default=''):
+    """Normalizes nullable strings and prevents PostgreSQL VARCHAR length overflow."""
+    text = str(value if value is not None else default).strip()
+    if not text and default:
+        text = str(default).strip()
+    return text[:max_len]
+
+
+def _clean_phone_field(value, max_len=30):
+    """Extracts the primary phone segment and caps it to PostgreSQL EmployerProfile.contact_phone."""
+    raw = str(value or '').strip()
+    if not raw:
+        return ''
+    first_segment = re.split(r'[,;/|\n]+', raw)[0].strip()
+    return (first_segment or raw)[:max_len]
+
+
 @transaction.atomic
 def convert_lead_to_employer(lead, user_data=None, contract_data=None, performed_by=None):
     """
@@ -195,31 +213,53 @@ def convert_lead_to_employer(lead, user_data=None, contract_data=None, performed
     primary_contact = lead.contacts.filter(is_primary=True).first() or lead.contacts.first()
 
     # Determine user email
-    email = user_data.get('email', '').strip().lower()
+    email = (user_data.get('email') or '').strip().lower()
     if not email and primary_contact and primary_contact.email:
         email = primary_contact.email.strip().lower()
+    if not email and getattr(lead, 'contact_email', ''):
+        email = lead.contact_email.strip().lower()
     if not email:
         clean_domain = lead.domain or 'employer.local'
         email = f"contact@{clean_domain}"
 
-    # Determine username
-    base_username = email.split('@')[0].replace('.', '_').replace('-', '_')[:25]
+    # Determine collision-free username compatible with Django UnicodeUsernameValidator
+    local_part = email.split('@')[0] if '@' in email else email
+    base_username = re.sub(r'[^A-Za-z0-9_@+\-.]', '_', local_part).strip('_')[:25]
+    if not base_username:
+        base_username = f"emp_{str(lead.id)[:8]}"
     username = base_username
     counter = 1
-    while User.objects.filter(username=username).exclude(email=email).exists():
-        username = f"{base_username}_{counter}"
+    while User.objects.filter(username__iexact=username).exclude(email__iexact=email).exists():
+        username = f"{base_username[:20]}_{counter}"
         counter += 1
 
-    # Find or create User
-    user = User.objects.filter(email=email).first()
+    # Safely derive contact first/last names without assuming non-empty full_name tokens
+    contact_name_parts = (
+        (primary_contact.full_name or '').split()
+        if primary_contact and primary_contact.full_name
+        else []
+    )
+    default_first = contact_name_parts[0] if contact_name_parts else ''
+    default_last = ' '.join(contact_name_parts[1:]) if len(contact_name_parts) > 1 else ''
+    first_name = _clean_field(
+        user_data.get('first_name') if user_data.get('first_name') is not None else default_first,
+        150,
+    )
+    last_name = _clean_field(
+        user_data.get('last_name') if user_data.get('last_name') is not None else default_last,
+        150,
+    )
+
+    # Find or create User (case-insensitive email check prevents duplicate accounts)
+    user = User.objects.filter(email__iexact=email).first()
     if not user:
         raw_password = user_data.get('password') or secrets.token_urlsafe(12)
         user = User.objects.create_user(
             username=username,
             email=email,
             password=raw_password,
-            first_name=user_data.get('first_name', primary_contact.full_name.split()[0] if primary_contact else ''),
-            last_name=user_data.get('last_name', ' '.join(primary_contact.full_name.split()[1:]) if primary_contact and len(primary_contact.full_name.split()) > 1 else ''),
+            first_name=first_name,
+            last_name=last_name,
             role=User.Role.EMPLOYER,
             is_email_verified=True,
         )
@@ -228,29 +268,65 @@ def convert_lead_to_employer(lead, user_data=None, contract_data=None, performed
             user.role = User.Role.EMPLOYER
             user.save(update_fields=['role'])
 
+    safe_company_name = _clean_field(user_data.get('company_name') or lead.company_name, 200, 'Employer')
+    safe_website = _clean_field(user_data.get('website') if user_data.get('website') is not None else lead.website, 200)
+    safe_country = _clean_field(user_data.get('country') if user_data.get('country') is not None else lead.country, 100)
+    safe_city = _clean_field(user_data.get('city') if user_data.get('city') is not None else lead.city, 150)
+    safe_industry = _clean_field(
+        user_data.get('industry') or lead.get_industry_vertical_display(),
+        120,
+        'Healthcare & Revenue Cycle Management',
+    )
+    safe_company_size = _clean_field(lead.get_company_size_display() if lead.company_size else '', 50)
+    raw_title = (
+        user_data.get('contact_person_title')
+        if user_data.get('contact_person_title') not in (None, '')
+        else (primary_contact.job_title if primary_contact else '')
+    )
+    safe_contact_title = _clean_field(raw_title, 100)
+    raw_phone = (
+        user_data.get('contact_phone')
+        if user_data.get('contact_phone') not in (None, '')
+        else (primary_contact.phone if primary_contact else getattr(lead, 'phone', ''))
+    )
+    safe_contact_phone = _clean_phone_field(raw_phone, 30)
+
     # Find or update EmployerProfile
     employer_profile, _ = EmployerProfile.objects.get_or_create(
         user=user,
         defaults={
-            'company_name': user_data.get('company_name', lead.company_name),
-            'website': user_data.get('website', lead.website),
-            'country': user_data.get('country', lead.country),
-            'city': user_data.get('city', lead.city),
+            'company_name': safe_company_name,
+            'website': safe_website,
+            'country': safe_country,
+            'city': safe_city,
             'approval_status': EmployerProfile.ApprovalStatus.APPROVED,
         }
     )
 
+    # Guard OneToOne link against colliding with a previously converted lead
+    existing_origin = (
+        EmployerLead.objects.filter(converted_employer_profile=employer_profile)
+        .exclude(pk=lead.pk)
+        .first()
+    )
+    if existing_origin:
+        raise ValueError(
+            f"The employer account '{user.email}' is already linked to converted lead "
+            f"'{existing_origin.company_name}'. Please enter a distinct company email for '{lead.company_name}'."
+        )
+
     # Sync employer profile fields with lead data
-    employer_profile.company_name = user_data.get('company_name') or lead.company_name
-    employer_profile.website = user_data.get('website') or lead.website
-    employer_profile.country = user_data.get('country') or lead.country
-    employer_profile.city = user_data.get('city') or lead.city
-    employer_profile.industry = user_data.get('industry') or lead.get_industry_vertical_display()
-    if lead.company_size:
-        employer_profile.company_size = lead.get_company_size_display()
-    if primary_contact:
-        employer_profile.contact_person_title = primary_contact.job_title
-        employer_profile.contact_phone = primary_contact.phone
+    employer_profile.company_name = safe_company_name
+    employer_profile.website = safe_website
+    employer_profile.country = safe_country
+    employer_profile.city = safe_city
+    employer_profile.industry = safe_industry
+    if safe_company_size:
+        employer_profile.company_size = safe_company_size
+    if safe_contact_title:
+        employer_profile.contact_person_title = safe_contact_title
+    if safe_contact_phone:
+        employer_profile.contact_phone = safe_contact_phone
     employer_profile.approval_status = EmployerProfile.ApprovalStatus.APPROVED
     employer_profile.approved_at = timezone.now()
     if lead.notes:
@@ -274,12 +350,14 @@ def convert_lead_to_employer(lead, user_data=None, contract_data=None, performed
     if candidate_id:
         try:
             candidate = CandidateProfile.objects.get(id=candidate_id)
-            title = contract_data.get('title') or f"{lead.company_name} - Operations Specialist"
+            title = _clean_field(contract_data.get('title') or f"{lead.company_name} - Operations Specialist", 255)
             contract_type = contract_data.get('contract_type') or Contract.ContractType.HOURLY
-            rate = Decimal(str(contract_data.get('rate_per_hour') or '25.00'))
-            milestone_amount = Decimal(str(contract_data.get('total_milestone_amount') or '0.00'))
-            weekly_hours = int(contract_data.get('weekly_hour_limit') or 40)
-            scope = contract_data.get('scope_of_work') or f"Dedicated healthcare placement for {lead.company_name}."
+            rate_val = contract_data.get('rate_per_hour')
+            rate = Decimal(str(rate_val if rate_val not in (None, '') else '25.00'))
+            milestone_val = contract_data.get('total_milestone_amount')
+            milestone_amount = Decimal(str(milestone_val if milestone_val not in (None, '') else '0.00'))
+            weekly_hours = max(1, int(contract_data.get('weekly_hour_limit') or 40))
+            scope = str(contract_data.get('scope_of_work') or f"Dedicated placement for {lead.company_name}.").strip()
 
             contract = Contract.objects.create(
                 employer=employer_profile,
@@ -292,11 +370,11 @@ def convert_lead_to_employer(lead, user_data=None, contract_data=None, performed
                 scope_of_work=scope,
                 status=Contract.Status.PENDING,
             )
-        except CandidateProfile.DoesNotExist:
+        except (CandidateProfile.DoesNotExist, ValueError, TypeError):
             contract = None
 
     # Log CRM Activity
-    summary_text = f"Converted Lead to Employer Profile: {employer_profile.company_name}"
+    summary_text = f"Converted Lead to Employer Profile: {employer_profile.company_name}"[:255]
     contract_detail = f" | Contract Ref: {contract.contract_ref}" if contract else " | No initial contract created."
     details_text = f"User Account: {user.email} (ID: {user.id}){contract_detail}. Stage advanced to 10. Placement Won."
 

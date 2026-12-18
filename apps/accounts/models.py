@@ -289,5 +289,5 @@ def handle_user_profile_and_roles(sender, instance, created, **kwargs):
             name = instance.get_full_name() or instance.username
             EmployerProfile.objects.get_or_create(
                 user=instance,
-                defaults={'company_name': f'{name} Healthcare'}
+                defaults={'company_name': f'{name} Healthcare'[:200]}
             )

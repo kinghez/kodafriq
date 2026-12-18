@@ -3624,23 +3624,27 @@ class LeadConvertView(StaffRequiredMixin, View):
         primary_contact = lead.contacts.filter(is_primary=True).first() or lead.contacts.first()
         vac = lead.vacancies.filter(is_active=True).first()
 
-        email = primary_contact.email if primary_contact and primary_contact.email else f"contact@{lead.domain or 'employer.com'}"
+        email = (
+            primary_contact.email
+            if primary_contact and primary_contact.email
+            else (lead.contact_email or f"contact@{lead.domain or 'employer.com'}")
+        )
         initial = {
             'email': email,
-            'company_name': lead.company_name,
-            'contact_person_name': primary_contact.full_name if primary_contact else '',
-            'contact_person_title': primary_contact.job_title if primary_contact else '',
-            'phone': primary_contact.phone if primary_contact else '',
-            'website': lead.website,
-            'country': lead.country,
-            'city': lead.city,
-            'industry': lead.get_industry_vertical_display(),
+            'company_name': (lead.company_name or '')[:200],
+            'contact_person_name': (primary_contact.full_name if primary_contact else '')[:150],
+            'contact_person_title': (primary_contact.job_title if primary_contact else '')[:100],
+            'phone': ((primary_contact.phone if primary_contact and primary_contact.phone else lead.phone) or '')[:50],
+            'website': (lead.website or '')[:200],
+            'country': (lead.country or '')[:100],
+            'city': (lead.city or '')[:150],
+            'industry': (lead.get_industry_vertical_display() or '')[:120],
             'create_contract': True,
-            'contract_title': f"{lead.company_name} - {vac.job_title}" if vac else f"{lead.company_name} - Operations Specialist",
+            'contract_title': (f"{lead.company_name} - {vac.job_title}" if vac else f"{lead.company_name} - Operations Specialist")[:255],
             'contract_type': Contract.ContractType.HOURLY,
             'rate_per_hour': Decimal('25.00'),
             'weekly_hour_limit': 40,
-            'scope_of_work': vac.raw_description[:300] if vac and vac.raw_description else f"Healthcare and operational support services for {lead.company_name}.",
+            'scope_of_work': vac.raw_description[:300] if vac and vac.raw_description else f"Operational and talent support services for {lead.company_name}.",
         }
 
         candidate_choices, matches = self._build_candidate_choices(lead)
@@ -3660,6 +3664,7 @@ class LeadConvertView(StaffRequiredMixin, View):
             messages.info(request, f"'{lead.company_name}' has already been converted.")
             return redirect('growth_os:lead_detail', pk=lead.id)
 
+        primary_contact = lead.contacts.filter(is_primary=True).first() or lead.contacts.first()
         candidate_choices, matches = self._build_candidate_choices(lead)
         form = LeadConversionForm(request.POST, candidate_choices=candidate_choices)
 
@@ -3692,12 +3697,22 @@ class LeadConvertView(StaffRequiredMixin, View):
                     'scope_of_work': cd.get('scope_of_work'),
                 }
 
-            result = convert_lead_to_employer(
-                lead=lead,
-                user_data=user_data,
-                contract_data=contract_data,
-                performed_by=request.user
-            )
+            try:
+                result = convert_lead_to_employer(
+                    lead=lead,
+                    user_data=user_data,
+                    contract_data=contract_data,
+                    performed_by=request.user
+                )
+            except (ValueError, ValidationError) as conv_err:
+                form.add_error('email', str(conv_err))
+                messages.error(request, str(conv_err))
+                return render(request, 'growth_os/lead_convert.html', {
+                    'lead': lead,
+                    'form': form,
+                    'matches': matches,
+                    'primary_contact': primary_contact,
+                })
 
             contract_msg = f" Contract '{result['contract'].contract_ref}' drafted successfully." if result.get('contract') else ""
             messages.success(
@@ -3707,11 +3722,14 @@ class LeadConvertView(StaffRequiredMixin, View):
             )
             return redirect('growth_os:lead_detail', pk=lead.id)
 
-        messages.error(request, "Failed to convert lead. Please correct highlighted errors.")
+        err_bits = [f"{form.fields[k].label if k in form.fields else k}: {', '.join(v)}" for k, v in form.errors.items()]
+        err_summary = " | ".join(err_bits[:3]) if err_bits else "Please correct highlighted errors."
+        messages.error(request, f"Failed to convert lead. {err_summary}")
         return render(request, 'growth_os/lead_convert.html', {
             'lead': lead,
             'form': form,
             'matches': matches,
+            'primary_contact': primary_contact,
         })
 
 

@@ -4,6 +4,7 @@ Signal receivers connecting core ecosystem events (Candidate availability change
 Contract signings, timesheet placements) to the GrowthOS Acquisition & Reverse Matching Engine.
 """
 import logging
+from django.db import transaction
 from django.db.models.signals import post_save, post_delete
 from django.dispatch import receiver
 from apps.accounts.models import CandidateProfile
@@ -29,20 +30,27 @@ def candidate_profile_growth_sync(sender, instance, created, update_fields=None,
     if created and not (instance.headline or '').strip() and not instance.skills.exists():
         return
     try:
-        sync_candidate_availability_to_growth(instance, max_leads=10)
+        with transaction.atomic():
+            sync_candidate_availability_to_growth(instance, max_leads=10)
     except Exception as e:
         logger.warning(f"[GrowthOS Signals] Candidate profile sync failed for id={instance.id}: {e}")
 
 
 @receiver(post_save, sender=Contract)
-def contract_status_growth_sync(sender, instance, created, **kwargs):
+def contract_status_growth_sync(sender, instance, created, update_fields=None, **kwargs):
     """
-    When a contract is created or updated (e.g. marked ACTIVE or TERMINATED),
-    sync candidate availability status across employer pipeline shortlists.
+    When a contract activates, completes, or terminates, sync candidate availability
+    status across employer pipeline shortlists without blocking draft creation or
+    poisoning outer atomic transactions.
     """
+    if created and instance.status == Contract.Status.PENDING:
+        return
+    if update_fields is not None and not created and not ({'status', 'candidate', 'candidate_id'} & set(update_fields)):
+        return
     try:
-        if instance.candidate:
-            sync_candidate_availability_to_growth(instance.candidate)
+        if instance.candidate_id:
+            with transaction.atomic():
+                sync_candidate_availability_to_growth(instance.candidate, max_leads=10)
     except Exception as e:
         logger.warning(f"[GrowthOS Signals] Contract status sync failed for contract_ref={instance.contract_ref}: {e}")
 
@@ -53,8 +61,9 @@ def contract_delete_growth_sync(sender, instance, **kwargs):
     When a contract is deleted, re-evaluate candidate availability.
     """
     try:
-        if instance.candidate:
-            sync_candidate_availability_to_growth(instance.candidate)
+        if instance.candidate_id:
+            with transaction.atomic():
+                sync_candidate_availability_to_growth(instance.candidate, max_leads=10)
     except Exception as e:
         logger.warning(f"[GrowthOS Signals] Contract deletion sync failed: {e}")
 

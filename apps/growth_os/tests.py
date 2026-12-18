@@ -2870,9 +2870,173 @@ class GrowthOSContactsAndModernUITests(TestCase):
         self.assertIn('Shortlisted Candidate Dossiers (2)', curated_html)
 
 
+class GrowthOSLeadConversionHardeningTests(TestCase):
+    """
+    Regression tests for GrowthOS 1-Click Employer Conversion:
+    - Draft contract creation does not trigger synchronous full-pool availability scans (prevents 30s timeouts)
+    - Blank contact names & oversized scraped strings never raise IndexError or PostgreSQL DataError
+    - Duplicate employer email OneToOne conflicts render clean validation errors instead of 500 IntegrityError
+    """
 
+    def setUp(self):
+        self.client = Client()
+        self.staff_user = User.objects.create_user(
+            username='conv_hardening_staff',
+            email='conv_staff@kodafriq.com',
+            password='Password123!',
+            role=User.Role.STAFF,
+        )
+        _grant_growth_os_permission(self.staff_user)
+        self.client.login(username='conv_hardening_staff', password='Password123!')
 
+        self.cand_user = User.objects.create_user(
+            username='alfred_okang_test',
+            email='alfred@kodafriq.com',
+            first_name='Alfred',
+            last_name='Okang',
+            password='Password123!',
+            role=User.Role.CANDIDATE,
+        )
+        self.candidate, _ = CandidateProfile.objects.get_or_create(user=self.cand_user)
+        self.candidate.headline = 'Fullstack Developer'
+        self.candidate.is_employer_ready = True
+        self.candidate.save()
 
+    def test_conversion_draft_contract_skips_heavy_availability_rescan_and_handles_long_or_blank_fields(self):
+        from unittest.mock import patch
+        from apps.contracts.models import Contract
 
+        lead = EmployerLead.objects.create(
+            company_name='Ultralytics',
+            domain='ultralytics.com',
+            website='https://ultralytics.com',
+            country='United States',
+            city='Los Angeles',
+            industry_vertical=EmployerLead.IndustryVertical.IT_DATA_AI,
+            phone='+1 (800) 555-0199 / +1 (800) 555-0100 ext 99',
+        )
+        # Blank full_name, 140-char job_title, 48-char phone (exceeds EmployerProfile 100 / 30 limits)
+        LeadContact.objects.create(
+            lead=lead,
+            full_name='   ',
+            job_title='Vice President of Applied AI Platform Engineering & Dedicated Enterprise Support Operations Worldwide Team Lead',
+            email='team@ultralytics.com',
+            phone='+1 (800) 555-0199 / +1 (800) 555-0100 ext 99',
+            is_primary=True,
+        )
+        HiringSignal.objects.create(
+            lead=lead,
+            job_title='Dedicated support: ' + ('Custom SLAs and direct engineering escalation management ' * 4)[:180],
+            role_category=HiringSignal.RoleCategory.CUSTOMER_SUPPORT,
+            raw_description='Discovered via automated web scan of https://ultralytics.com on 2026-12-05.',
+        )
 
+        get_res = self.client.get(reverse('growth_os:lead_convert', args=[lead.id]))
+        self.assertEqual(get_res.status_code, 200)
+        initial = get_res.context['form'].initial
+        self.assertLessEqual(len(initial['contract_title']), 255)
+        self.assertLessEqual(len(initial['contact_person_title']), 100)
 
+        post_data = {
+            'email': initial['email'],
+            'company_name': initial['company_name'],
+            'contact_person_name': '',
+            'contact_person_title': initial['contact_person_title'],
+            'phone': initial['phone'],
+            'website': initial['website'],
+            'country': initial['country'],
+            'city': initial['city'],
+            'industry': initial['industry'],
+            'create_contract': 'on',
+            'candidate_id': str(self.candidate.id),
+            'contract_title': initial['contract_title'],
+            'contract_type': Contract.ContractType.HOURLY,
+            'rate_per_hour': '25.00',
+            'weekly_hour_limit': 40,
+            'scope_of_work': initial['scope_of_work'],
+        }
+
+        with patch('apps.growth_os.signals.sync_candidate_availability_to_growth') as mock_sync:
+            post_res = self.client.post(reverse('growth_os:lead_convert', args=[lead.id]), data=post_data)
+            self.assertEqual(post_res.status_code, 302)
+            mock_sync.assert_not_called()
+
+        lead.refresh_from_db()
+        profile = lead.converted_employer_profile
+        self.assertIsNotNone(profile)
+        self.assertEqual(lead.status, EmployerLead.Status.CONVERTED)
+        self.assertLessEqual(len(profile.contact_phone), 30)
+        self.assertEqual(profile.contact_phone, '+1 (800) 555-0199')
+        self.assertLessEqual(len(profile.contact_person_title), 100)
+
+        contract = Contract.objects.get(employer=profile, candidate=self.candidate)
+        self.assertEqual(contract.status, Contract.Status.PENDING)
+        self.assertLessEqual(len(contract.title), 255)
+
+        # Transitioning the contract to ACTIVE should invoke availability sync once
+        with patch('apps.growth_os.signals.sync_candidate_availability_to_growth') as mock_sync:
+            contract.status = Contract.Status.ACTIVE
+            contract.save(update_fields=['status'])
+            mock_sync.assert_called_once_with(self.candidate, max_leads=10)
+
+    def test_programmatic_conversion_truncates_oversized_lead_and_contact_fields(self):
+        from apps.growth_os.services.crm_service import convert_lead_to_employer
+        from apps.contracts.models import Contract
+
+        lead = EmployerLead.objects.create(
+            company_name='Direct API Conversion Clinic ' * 5,
+            domain='direct-api.example',
+            website='https://direct-api.example/' + ('path/' * 30),
+            country='United States of America',
+            city='San Francisco Bay Area Metropolitan Region',
+        )
+        LeadContact.objects.create(
+            lead=lead,
+            full_name='',
+            job_title='Chief Clinical Informatics & Automated Medical Billing Compliance Director Worldwide Lead' * 1,
+            email='director@direct-api.example',
+            phone='+1-800-555-0144, +1-800-555-0199 ext 8899',
+            is_primary=True,
+        )
+
+        res = convert_lead_to_employer(
+            lead=lead,
+            user_data={'email': 'director@direct-api.example'},
+            contract_data={
+                'candidate_id': str(self.candidate.id),
+                'title': 'Contract Role ' * 25,
+                'contract_type': Contract.ContractType.HOURLY,
+            },
+            performed_by=self.staff_user,
+        )
+        self.assertTrue(res['success'])
+        profile = res['employer_profile']
+        self.assertLessEqual(len(profile.company_name), 200)
+        self.assertLessEqual(len(profile.contact_person_title), 100)
+        self.assertLessEqual(len(profile.contact_phone), 30)
+        self.assertEqual(profile.contact_phone, '+1-800-555-0144')
+        self.assertIsNotNone(res['contract'])
+        self.assertLessEqual(len(res['contract'].title), 255)
+
+    def test_conversion_handles_duplicate_employer_email_without_500_error(self):
+        lead_a = EmployerLead.objects.create(company_name='Alpha AI', domain='alpha-ai.example')
+        lead_b = EmployerLead.objects.create(company_name='Beta AI', domain='beta-ai.example')
+
+        # Convert Lead A with shared@employer.example
+        res_a = self.client.post(reverse('growth_os:lead_convert', args=[lead_a.id]), data={
+            'email': 'shared@employer.example',
+            'company_name': 'Alpha AI',
+            'create_contract': '',
+        })
+        self.assertEqual(res_a.status_code, 302)
+
+        # Attempting to convert Lead B with the exact same already-linked account returns validation error (not 500)
+        res_b = self.client.post(reverse('growth_os:lead_convert', args=[lead_b.id]), data={
+            'email': 'SHARED@employer.example',
+            'company_name': 'Beta AI',
+            'create_contract': '',
+        })
+        self.assertEqual(res_b.status_code, 200)
+        self.assertContains(res_b, 'already linked to converted lead')
+        lead_b.refresh_from_db()
+        self.assertIsNone(lead_b.converted_employer_profile)

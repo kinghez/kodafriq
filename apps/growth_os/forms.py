@@ -278,7 +278,7 @@ class LeadConversionForm(forms.Form):
     )
     phone = forms.CharField(
         label="Phone Number",
-        max_length=40,
+        max_length=50,
         required=False,
         widget=forms.TextInput(attrs={
             'placeholder': '+1 (555) 234-5678',
@@ -287,6 +287,7 @@ class LeadConversionForm(forms.Form):
     )
     website = forms.URLField(
         label="Company Website",
+        max_length=200,
         required=False,
         widget=forms.URLInput(attrs={
             'style': 'width: 100%; padding: 10px 14px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.9rem; color: #091e42; outline: none; box-sizing: border-box;'
@@ -294,6 +295,7 @@ class LeadConversionForm(forms.Form):
     )
     country = forms.CharField(
         label="Country",
+        max_length=100,
         required=False,
         initial="United States",
         widget=forms.TextInput(attrs={
@@ -302,6 +304,7 @@ class LeadConversionForm(forms.Form):
     )
     city = forms.CharField(
         label="City / Headquarters",
+        max_length=150,
         required=False,
         widget=forms.TextInput(attrs={
             'style': 'width: 100%; padding: 10px 14px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.9rem; color: #091e42; outline: none; box-sizing: border-box;'
@@ -309,6 +312,7 @@ class LeadConversionForm(forms.Form):
     )
     industry = forms.CharField(
         label="Industry Sector",
+        max_length=120,
         required=False,
         widget=forms.TextInput(attrs={
             'style': 'width: 100%; padding: 10px 14px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.9rem; color: #091e42; outline: none; box-sizing: border-box;'
