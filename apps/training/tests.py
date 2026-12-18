@@ -1188,3 +1188,370 @@ class TrainingCareerWizeLMSAndMediaTests(TestCase):
         self.assertTrue(manual_program.auto_issue_certificate)
 
 
+class TrainingCompletionGatingTests(TestCase):
+    """Regression tests ensuring congratulatory emails and course completion only fire when all lessons and quizzes in the final module finish."""
+
+    def setUp(self):
+        from django.core import mail
+
+        mail.outbox.clear()
+        self.client = Client()
+        self.creator_user = User.objects.create_user(
+            username='gating_creator',
+            email='gating_creator@kodafriq.com',
+            password='Password123!',
+            first_name='Ama',
+            last_name='Osei',
+            role=User.Role.STAFF,
+        )
+        self.candidate_user = User.objects.create_user(
+            username='gating_candidate',
+            email='gating_candidate@kodafriq.com',
+            password='Password123!',
+            first_name='Kofi',
+            last_name='Boateng',
+            role=User.Role.CANDIDATE,
+        )
+        self.candidate_profile, _ = CandidateProfile.objects.get_or_create(user=self.candidate_user)
+
+    @staticmethod
+    def _add_quiz_question(module, prompt, lesson=None, order=1):
+        from .models import ModuleQuizQuestion, ModuleQuizOption
+
+        q = ModuleQuizQuestion.objects.create(
+            module=module,
+            lesson=lesson,
+            order=order,
+            prompt=prompt,
+        )
+        correct_opt = ModuleQuizOption.objects.create(question=q, text='Correct Answer', is_correct=True, order=1)
+        ModuleQuizOption.objects.create(question=q, text='Wrong Answer', is_correct=False, order=2)
+        return q, correct_opt
+
+    def test_final_module_first_lesson_quiz_does_not_complete_course_early(self):
+        from django.core import mail
+        from apps.dashboard.models import Notification
+        from .models import ModuleProgress
+
+        program = TrainingProgram.objects.create(
+            title='8-Module Medical Coding Mastery',
+            description='Full 8-module certification track.',
+            creator=self.creator_user,
+            is_free=True,
+            price=Decimal('0.00'),
+            auto_issue_certificate=True,
+            is_active=True,
+        )
+        modules = [
+            ProgramModule.objects.create(
+                program=program,
+                title=f'Module {idx}',
+                order=idx,
+                content=f'<p>Module {idx}</p>',
+                has_quiz=(idx == 8),
+                quiz_pass_percentage=70,
+            )
+            for idx in range(1, 9)
+        ]
+        mod8 = modules[-1]
+        lesson1 = ModuleLesson.objects.create(
+            module=mod8,
+            order=1,
+            title='Module 8 Lesson 1 Quiz',
+            lesson_type=ModuleLesson.LessonType.QUIZ,
+            content='<p>First lesson check.</p>',
+        )
+        q1, opt1 = self._add_quiz_question(mod8, 'First lesson question?', lesson=lesson1, order=1)
+        lesson2 = ModuleLesson.objects.create(
+            module=mod8,
+            order=2,
+            title='Module 8 Lesson 2 Reading',
+            lesson_type=ModuleLesson.LessonType.CONTENT,
+            content='<p>Second lesson content.</p>',
+        )
+        lesson3 = ModuleLesson.objects.create(
+            module=mod8,
+            order=3,
+            title='Module 8 Lesson 3 Capstone',
+            lesson_type=ModuleLesson.LessonType.CONTENT,
+            content='<p>Final lesson content.</p>',
+        )
+
+        enrolment = TrainingEnrolment.objects.create(
+            candidate=self.candidate_profile,
+            program=program,
+            status=TrainingEnrolment.EnrolmentStatus.IN_PROGRESS,
+        )
+        for mod in modules[:-1]:
+            ModuleProgress.objects.create(enrolment=enrolment, module=mod, is_completed=True)
+
+        self.client.force_login(self.candidate_user)
+        mail.outbox.clear()
+
+        # 1. Passing Lesson 1's quiz in Module 8 must NOT mark Module 8 or the course complete
+        quiz_url = reverse('training:quiz_submit', kwargs={'enrolment_id': enrolment.id, 'module_id': mod8.id})
+        resp_l1 = self.client.post(quiz_url, {'lesson_id': lesson1.id, f'question_{q1.id}': opt1.id})
+        self.assertEqual(resp_l1.status_code, 302)
+
+        enrolment.refresh_from_db()
+        mp8 = ModuleProgress.objects.get(enrolment=enrolment, module=mod8)
+        self.assertTrue(LessonProgress.objects.get(enrolment=enrolment, lesson=lesson1).is_completed)
+        self.assertFalse(mp8.is_completed)
+        self.assertEqual(enrolment.status, TrainingEnrolment.EnrolmentStatus.IN_PROGRESS)
+        self.assertIsNone(enrolment.certificate_id)
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertEqual(Notification.objects.filter(recipient=self.candidate_user).count(), 0)
+
+        # 2. Attempting to force ModuleCompleteView early while Lessons 2 & 3 remain must be blocked
+        mod_complete_url = reverse('training:module_complete', kwargs={'enrolment_id': enrolment.id, 'module_id': mod8.id})
+        resp_early_mod = self.client.post(mod_complete_url)
+        self.assertEqual(resp_early_mod.status_code, 302)
+        self.assertIn(f'lesson={lesson2.id}', resp_early_mod.url)
+        mp8.refresh_from_db()
+        enrolment.refresh_from_db()
+        self.assertFalse(mp8.is_completed)
+        self.assertEqual(enrolment.status, TrainingEnrolment.EnrolmentStatus.IN_PROGRESS)
+        self.assertEqual(len(mail.outbox), 0)
+
+        # 3. Completing Lesson 2 still leaves Module 8 incomplete
+        l2_url = reverse('training:lesson_complete', kwargs={'enrolment_id': enrolment.id, 'lesson_id': lesson2.id})
+        resp_l2 = self.client.post(l2_url)
+        self.assertEqual(resp_l2.status_code, 302)
+        mp8.refresh_from_db()
+        enrolment.refresh_from_db()
+        self.assertFalse(mp8.is_completed)
+        self.assertEqual(enrolment.status, TrainingEnrolment.EnrolmentStatus.IN_PROGRESS)
+        self.assertEqual(len(mail.outbox), 0)
+
+        # 4. Completing Lesson 3 finishes Module 8 -> dispatches congratulatory email once
+        l3_url = reverse('training:lesson_complete', kwargs={'enrolment_id': enrolment.id, 'lesson_id': lesson3.id})
+        resp_l3 = self.client.post(l3_url)
+        self.assertEqual(resp_l3.status_code, 302)
+        mp8.refresh_from_db()
+        enrolment.refresh_from_db()
+        self.assertTrue(mp8.is_completed)
+        self.assertEqual(enrolment.status, TrainingEnrolment.EnrolmentStatus.COMPLETED)
+        self.assertIsNotNone(enrolment.certificate_id)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(Notification.objects.filter(recipient=self.candidate_user).count(), 1)
+
+    def test_standalone_module_quiz_gate_waits_for_all_lessons_and_module_quiz(self):
+        from django.core import mail
+        from .models import ModuleProgress
+
+        program = TrainingProgram.objects.create(
+            title='Standalone Quiz + Matching Gate Course',
+            description='Tests standalone quiz and lesson matching gate.',
+            creator=self.creator_user,
+            is_free=True,
+            price=Decimal('0.00'),
+            auto_issue_certificate=False,
+            is_active=True,
+        )
+        mod1 = ProgramModule.objects.create(program=program, title='Module 1', order=1, content='<p>M1</p>')
+        mod2 = ProgramModule.objects.create(
+            program=program,
+            title='Module 2',
+            order=2,
+            content='<p>M2</p>',
+            has_quiz=True,
+            quiz_pass_percentage=70,
+        )
+        lesson1 = ModuleLesson.objects.create(
+            module=mod2,
+            order=1,
+            title='Lesson 1 Quiz',
+            lesson_type=ModuleLesson.LessonType.QUIZ,
+            content='<p>L1</p>',
+        )
+        q_lesson, opt_lesson = self._add_quiz_question(mod2, 'Lesson 1 check?', lesson=lesson1, order=1)
+        lesson2 = ModuleLesson.objects.create(
+            module=mod2,
+            order=2,
+            title='Lesson 2 Reading',
+            lesson_type=ModuleLesson.LessonType.CONTENT,
+            content='<p>L2</p>',
+        )
+        q_standalone, opt_standalone = self._add_quiz_question(mod2, 'Standalone module exam?', lesson=None, order=2)
+
+        enrolment = TrainingEnrolment.objects.create(
+            candidate=self.candidate_profile,
+            program=program,
+            status=TrainingEnrolment.EnrolmentStatus.IN_PROGRESS,
+        )
+        ModuleProgress.objects.create(enrolment=enrolment, module=mod1, is_completed=True)
+
+        self.client.force_login(self.candidate_user)
+        mail.outbox.clear()
+
+        quiz_url = reverse('training:quiz_submit', kwargs={'enrolment_id': enrolment.id, 'module_id': mod2.id})
+
+        # Passing Lesson 1 quiz does NOT satisfy the standalone module quiz or finish Module 2
+        self.client.post(quiz_url, {'lesson_id': lesson1.id, f'question_{q_lesson.id}': opt_lesson.id})
+        mp2 = ModuleProgress.objects.get(enrolment=enrolment, module=mod2)
+        enrolment.refresh_from_db()
+        self.assertFalse(mp2.quiz_passed)
+        self.assertFalse(mp2.is_completed)
+        self.assertEqual(enrolment.status, TrainingEnrolment.EnrolmentStatus.IN_PROGRESS)
+        self.assertEqual(len(mail.outbox), 0)
+
+        # Finishing Lesson 2 reading still waits for standalone module quiz
+        self.client.post(reverse('training:lesson_complete', kwargs={'enrolment_id': enrolment.id, 'lesson_id': lesson2.id}))
+        mp2.refresh_from_db()
+        enrolment.refresh_from_db()
+        self.assertFalse(mp2.is_completed)
+        self.assertEqual(enrolment.status, TrainingEnrolment.EnrolmentStatus.IN_PROGRESS)
+        self.assertEqual(len(mail.outbox), 0)
+
+        # Passing standalone module quiz finishes Module 2 and dispatches completion email
+        self.client.post(quiz_url, {
+            f'question_{q_lesson.id}': opt_lesson.id,
+            f'question_{q_standalone.id}': opt_standalone.id,
+        })
+        mp2.refresh_from_db()
+        enrolment.refresh_from_db()
+        self.assertTrue(mp2.quiz_passed)
+        self.assertTrue(mp2.is_completed)
+        self.assertEqual(enrolment.status, TrainingEnrolment.EnrolmentStatus.COMPLETED)
+        candidate_emails = [m for m in mail.outbox if self.candidate_user.email in m.to]
+        creator_emails = [m for m in mail.outbox if self.creator_user.email in m.to]
+        self.assertEqual(len(candidate_emails), 1)
+        self.assertEqual(len(creator_emails), 1)
+
+    def test_passing_module_quiz_early_still_requires_matching_lesson_to_complete(self):
+        from django.core import mail
+        from .models import ModuleProgress
+
+        program = TrainingProgram.objects.create(
+            title='Early Quiz Then Matching Course',
+            description='Tests passing quiz before finishing matching lesson.',
+            creator=self.creator_user,
+            is_free=True,
+            price=Decimal('0.00'),
+            auto_issue_certificate=True,
+            is_active=True,
+        )
+        mod = ProgramModule.objects.create(
+            program=program,
+            title='Only Module',
+            order=1,
+            content='<p>M1</p>',
+            has_quiz=True,
+            quiz_pass_percentage=70,
+        )
+        lesson_read = ModuleLesson.objects.create(
+            module=mod,
+            order=1,
+            title='Reading',
+            lesson_type=ModuleLesson.LessonType.CONTENT,
+            content='<p>Read</p>',
+        )
+        lesson_match = ModuleLesson.objects.create(
+            module=mod,
+            order=2,
+            title='Matching Activity',
+            lesson_type=ModuleLesson.LessonType.MATCHING_QUIZ,
+            matching_pairs=[{'question': 'Term A', 'answer': 'Def A'}],
+        )
+        q_standalone, opt_standalone = self._add_quiz_question(mod, 'Module check?', lesson=None, order=1)
+
+        enrolment = TrainingEnrolment.objects.create(
+            candidate=self.candidate_profile,
+            program=program,
+            status=TrainingEnrolment.EnrolmentStatus.IN_PROGRESS,
+        )
+        self.client.force_login(self.candidate_user)
+        mail.outbox.clear()
+
+        # Pass standalone quiz before any lesson is done
+        quiz_url = reverse('training:quiz_submit', kwargs={'enrolment_id': enrolment.id, 'module_id': mod.id})
+        self.client.post(quiz_url, {f'question_{q_standalone.id}': opt_standalone.id})
+        mp = ModuleProgress.objects.get(enrolment=enrolment, module=mod)
+        enrolment.refresh_from_db()
+        self.assertTrue(mp.quiz_passed)
+        self.assertFalse(mp.is_completed)
+        self.assertEqual(enrolment.status, TrainingEnrolment.EnrolmentStatus.IN_PROGRESS)
+        self.assertEqual(len(mail.outbox), 0)
+
+        # Complete Lesson 1 reading -> Lesson 2 matching still left
+        self.client.post(reverse('training:lesson_complete', kwargs={'enrolment_id': enrolment.id, 'lesson_id': lesson_read.id}))
+        mp.refresh_from_db()
+        enrolment.refresh_from_db()
+        self.assertFalse(mp.is_completed)
+        self.assertEqual(enrolment.status, TrainingEnrolment.EnrolmentStatus.IN_PROGRESS)
+        self.assertEqual(len(mail.outbox), 0)
+
+        # Complete Lesson 2 matching -> triggers module and course completion
+        match_url = reverse('training:lesson_matching_submit', kwargs={'enrolment_id': enrolment.id, 'lesson_id': lesson_match.id})
+        resp = self.client.post(
+            match_url,
+            data={'pairs': [{'question': 'Term A', 'answer': 'Def A'}]},
+            content_type='application/json',
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data['all_correct'])
+        self.assertTrue(data['course_completed'])
+
+        mp.refresh_from_db()
+        enrolment.refresh_from_db()
+        self.assertTrue(mp.is_completed)
+        self.assertEqual(enrolment.status, TrainingEnrolment.EnrolmentStatus.COMPLETED)
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_multiple_quiz_lessons_require_all_quizzes_passed_before_completion(self):
+        from django.core import mail
+        from .models import ModuleProgress
+
+        program = TrainingProgram.objects.create(
+            title='Multi Quiz Lesson Program',
+            description='Tests module with two quiz lessons.',
+            creator=self.creator_user,
+            is_free=True,
+            price=Decimal('0.00'),
+            auto_issue_certificate=True,
+            is_active=True,
+        )
+        mod = ProgramModule.objects.create(
+            program=program,
+            title='Final Module',
+            order=1,
+            content='<p>FM</p>',
+            has_quiz=True,
+            quiz_pass_percentage=70,
+        )
+        l1 = ModuleLesson.objects.create(module=mod, order=1, title='Quiz 1', lesson_type=ModuleLesson.LessonType.QUIZ)
+        l2 = ModuleLesson.objects.create(module=mod, order=2, title='Quiz 2', lesson_type=ModuleLesson.LessonType.QUIZ)
+        q1, opt1 = self._add_quiz_question(mod, 'Q1?', lesson=l1, order=1)
+        q2, opt2 = self._add_quiz_question(mod, 'Q2?', lesson=l2, order=2)
+
+        enrolment = TrainingEnrolment.objects.create(
+            candidate=self.candidate_profile,
+            program=program,
+            status=TrainingEnrolment.EnrolmentStatus.IN_PROGRESS,
+        )
+        self.client.force_login(self.candidate_user)
+        mail.outbox.clear()
+
+        quiz_url = reverse('training:quiz_submit', kwargs={'enrolment_id': enrolment.id, 'module_id': mod.id})
+
+        # Pass Quiz 1 -> mp.quiz_passed and mp.is_completed must still stay False
+        self.client.post(quiz_url, {'lesson_id': l1.id, f'question_{q1.id}': opt1.id})
+        mp = ModuleProgress.objects.get(enrolment=enrolment, module=mod)
+        enrolment.refresh_from_db()
+        self.assertFalse(mp.quiz_passed)
+        self.assertFalse(mp.is_completed)
+        self.assertEqual(enrolment.status, TrainingEnrolment.EnrolmentStatus.IN_PROGRESS)
+        self.assertEqual(len(mail.outbox), 0)
+
+        # Pass Quiz 2 -> module and course complete
+        self.client.post(quiz_url, {'lesson_id': l2.id, f'question_{q2.id}': opt2.id})
+        mp.refresh_from_db()
+        enrolment.refresh_from_db()
+        self.assertTrue(mp.quiz_passed)
+        self.assertTrue(mp.is_completed)
+        self.assertEqual(enrolment.status, TrainingEnrolment.EnrolmentStatus.COMPLETED)
+        self.assertEqual(len(mail.outbox), 1)
+
+
+

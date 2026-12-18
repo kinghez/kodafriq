@@ -1056,6 +1056,12 @@ class InteractiveMatchingSubmitView(LoginRequiredMixin, View):
             })
 
         all_correct = (correct_count == total)
+        comp_res = {
+            'just_completed': False,
+            'certificate_earned': False,
+            'certificate_url': None,
+            'awaiting_manual_certificate': False,
+        }
         if all_correct:
             lp, _ = LessonProgress.objects.get_or_create(enrolment=enrolment, lesson=lesson)
             lp.matching_completed = True
@@ -1064,16 +1070,7 @@ class InteractiveMatchingSubmitView(LoginRequiredMixin, View):
                 lp.completed_at = timezone.now()
             lp.save()
 
-            # Check if all lessons in module completed
-            total_mod_lessons = lesson.module.lessons.count()
-            completed_mod_lessons = enrolment.lesson_progresses.filter(lesson__module=lesson.module, is_completed=True).count()
-            if total_mod_lessons > 0 and completed_mod_lessons >= total_mod_lessons:
-                mp, _ = ModuleProgress.objects.get_or_create(enrolment=enrolment, module=lesson.module)
-                if not lesson.module.requires_quiz or mp.quiz_passed:
-                    mp.is_completed = True
-                    if not mp.completed_at:
-                        mp.completed_at = timezone.now()
-                    mp.save()
+            _, comp_res = _sync_module_and_course_completion(request, enrolment, lesson.module, profile)
 
         return JsonResponse({
             'success': all_correct,
@@ -1082,6 +1079,10 @@ class InteractiveMatchingSubmitView(LoginRequiredMixin, View):
             'correct_count': correct_count,
             'total': total,
             'feedback': feedback,
+            'course_completed': enrolment.status == TrainingEnrolment.EnrolmentStatus.COMPLETED,
+            'certificate_earned': comp_res['certificate_earned'],
+            'certificate_url': comp_res['certificate_url'],
+            'awaiting_manual_certificate': comp_res['awaiting_manual_certificate'],
             'message': 'Outstanding! All definitions matched correctly.' if all_correct else f'{correct_count} of {total} pairs correct. Review and try again!'
         })
 
@@ -1186,27 +1187,27 @@ class LessonCompleteView(LoginRequiredMixin, View):
             lp.completed_at = timezone.now()
         lp.save()
 
-        # Check if all lessons in module are complete
-        total_mod_lessons = lesson.module.lessons.count()
-        completed_mod_lessons = enrolment.lesson_progresses.filter(lesson__module=lesson.module, is_completed=True).count()
-        if total_mod_lessons > 0 and completed_mod_lessons >= total_mod_lessons:
-            mp, _ = ModuleProgress.objects.get_or_create(enrolment=enrolment, module=lesson.module)
-            if not lesson.module.requires_quiz or mp.quiz_passed:
-                mp.is_completed = True
-                if not mp.completed_at:
-                    mp.completed_at = timezone.now()
-                mp.save()
-
-        # Check if entire course is complete
-        total_modules = enrolment.program.modules.count()
-        completed_modules = enrolment.module_progresses.filter(is_completed=True).count()
-        if completed_modules >= total_modules and total_modules > 0:
-            _finalize_course_completion(request, enrolment, profile)
+        mp, _ = _sync_module_and_course_completion(request, enrolment, lesson.module, profile)
 
         # Redirect to next lesson or next module
         next_lesson = lesson.module.lessons.filter(order__gt=lesson.order).order_by('order').first()
         if next_lesson:
             return redirect(f"/training/enrolment/{enrolment.id}/learn/?lesson={next_lesson.id}")
+
+        if not mp.is_completed:
+            completed_ids = enrolment.lesson_progresses.filter(
+                lesson__module=lesson.module,
+                is_completed=True,
+            ).values_list('lesson_id', flat=True)
+            incomplete_lesson = lesson.module.lessons.exclude(id__in=completed_ids).order_by('order').first()
+            if incomplete_lesson:
+                return redirect(f"/training/enrolment/{enrolment.id}/learn/?lesson={incomplete_lesson.id}")
+            if lesson.module.requires_quiz and not mp.quiz_passed:
+                messages.info(
+                    request,
+                    f"All lessons in '{lesson.module.title}' are complete. Pass the Knowledge Check quiz to finish this module."
+                )
+                return redirect(f"/training/enrolment/{enrolment.id}/learn/?module={lesson.module.id}&view=quiz")
 
         next_module = enrolment.program.modules.filter(order__gt=lesson.module.order).order_by('order').first()
         if next_module:
@@ -1223,6 +1224,89 @@ class LessonCompleteView(LoginRequiredMixin, View):
             return redirect('training:detail', pk=enrolment.program.id)
 
         return redirect(f"/training/enrolment/{enrolment.id}/learn/?lesson={lesson.id}")
+
+
+def _sync_module_and_course_completion(
+    request,
+    enrolment,
+    module,
+    profile=None,
+    *,
+    passed_quiz=False,
+    quiz_lesson=None,
+    mp=None,
+):
+    """
+    Reconcile module and full-course completion strictly after every lesson
+    and required quiz gate in the module has been finished.
+    """
+    if mp is None:
+        mp, _ = ModuleProgress.objects.get_or_create(enrolment=enrolment, module=module)
+
+    total_mod_lessons = module.lessons.count()
+    completed_lesson_ids = set(
+        enrolment.lesson_progresses.filter(
+            lesson__module=module,
+            is_completed=True,
+        ).values_list('lesson_id', flat=True)
+    )
+    all_lessons_done = (len(completed_lesson_ids) >= total_mod_lessons) if total_mod_lessons > 0 else True
+
+    has_standalone_mod_quiz = module.quiz_questions.filter(lesson__isnull=True).exists()
+    quiz_lesson_ids = {
+        les.id
+        for les in module.lessons.prefetch_related('quiz_questions')
+        if les.lesson_type == ModuleLesson.LessonType.QUIZ
+        or bool(les.quiz_questions_data)
+        or bool(les.quiz_questions.all())
+    }
+    all_quiz_lessons_done = quiz_lesson_ids.issubset(completed_lesson_ids)
+
+    if passed_quiz:
+        if quiz_lesson is None:
+            # Passed standalone module-level quiz
+            mp.quiz_passed = True
+        elif not has_standalone_mod_quiz and all_quiz_lessons_done:
+            # Only satisfy module-level quiz gate when all quiz lessons in the module are passed
+            # and no separate standalone module quiz remains.
+            mp.quiz_passed = True
+
+    quiz_gate_satisfied = (not module.requires_quiz or mp.quiz_passed) and all_quiz_lessons_done
+
+    if all_lessons_done and quiz_gate_satisfied:
+        mp.is_completed = True
+        if not mp.completed_at:
+            mp.completed_at = timezone.now()
+        mp.save()
+    elif passed_quiz:
+        # Save quiz score / partial quiz progress without prematurely completing the module
+        mp.save()
+
+    comp_res = {
+        'just_completed': False,
+        'certificate_earned': False,
+        'certificate_url': None,
+        'awaiting_manual_certificate': False,
+    }
+    if mp.is_completed:
+        total_modules = enrolment.program.modules.count()
+        completed_modules = (
+            enrolment.module_progresses.filter(
+                module__program=enrolment.program,
+                is_completed=True,
+            )
+            .values('module_id')
+            .distinct()
+            .count()
+        )
+        if total_modules > 0 and completed_modules >= total_modules:
+            comp_res = _finalize_course_completion(
+                request,
+                enrolment,
+                profile or enrolment.candidate,
+            )
+
+    return mp, comp_res
 
 
 class ModuleQuizSubmitView(LoginRequiredMixin, View):
@@ -1297,37 +1381,35 @@ class ModuleQuizSubmitView(LoginRequiredMixin, View):
                     lp.completed_at = timezone.now()
                 lp.save()
 
-            mp.quiz_passed = True
-            mp.is_completed = True
-            if not mp.completed_at:
-                mp.completed_at = timezone.now()
-            mp.save()
+            mp, comp_res = _sync_module_and_course_completion(
+                request,
+                enrolment,
+                module,
+                profile,
+                passed_quiz=True,
+                quiz_lesson=lesson,
+                mp=mp,
+            )
 
             messages.success(
                 request,
                 f"🎉 Outstanding! You passed the {item_title} Knowledge Check with {score_pct}% ({correct_count}/{total_questions} correct). Required: {module.quiz_pass_percentage}%."
             )
 
-            # Check if all modules are complete
-            total_modules = enrolment.program.modules.count()
-            completed_modules = enrolment.module_progresses.filter(is_completed=True).count()
-
-            if completed_modules >= total_modules and total_modules > 0:
-                comp_res = _finalize_course_completion(request, enrolment, profile)
-                if comp_res['just_completed']:
-                    certificate_earned = comp_res['certificate_earned']
-                    certificate_url = comp_res['certificate_url']
-                    awaiting_manual_certificate = comp_res['awaiting_manual_certificate']
-                    if certificate_earned:
-                        messages.success(
-                            request,
-                            f"🎓 Extraordinary Achievement! You completed all curriculum modules in '{enrolment.program.title}' and earned your accredited Kodafriq Certificate!"
-                        )
-                    elif awaiting_manual_certificate:
-                        messages.info(
-                            request,
-                            f"🎓 You completed '{enrolment.program.title}'! Certificate issuance is configured as manual for this course and will be issued by the course creator."
-                        )
+            if comp_res['just_completed']:
+                certificate_earned = comp_res['certificate_earned']
+                certificate_url = comp_res['certificate_url']
+                awaiting_manual_certificate = comp_res['awaiting_manual_certificate']
+                if certificate_earned:
+                    messages.success(
+                        request,
+                        f"🎓 Extraordinary Achievement! You completed all curriculum modules in '{enrolment.program.title}' and earned your accredited Kodafriq Certificate!"
+                    )
+                elif awaiting_manual_certificate:
+                    messages.info(
+                        request,
+                        f"🎓 You completed '{enrolment.program.title}'! Certificate issuance is configured as manual for this course and will be issued by the course creator."
+                    )
         else:
             mp.quiz_passed = False
             mp.save()
@@ -1398,6 +1480,19 @@ class ModuleCompleteView(LoginRequiredMixin, View):
         module = get_object_or_404(ProgramModule, id=module_id, program=enrolment.program)
         mp, _ = ModuleProgress.objects.get_or_create(enrolment=enrolment, module=module)
 
+        # Ensure all lessons in this module are completed before completing the module
+        completed_lesson_ids = enrolment.lesson_progresses.filter(
+            lesson__module=module,
+            is_completed=True,
+        ).values_list('lesson_id', flat=True)
+        first_incomplete_lesson = module.lessons.exclude(id__in=completed_lesson_ids).order_by('order').first()
+        if first_incomplete_lesson:
+            messages.warning(
+                request,
+                f"Please complete all lessons in '{module.title}' before marking the module complete."
+            )
+            return redirect(f"/training/enrolment/{enrolment.id}/learn/?lesson={first_incomplete_lesson.id}")
+
         # Check if quiz gate is active
         if module.requires_quiz and not mp.quiz_passed:
             messages.warning(
@@ -1406,29 +1501,26 @@ class ModuleCompleteView(LoginRequiredMixin, View):
             )
             return redirect(f"/training/enrolment/{enrolment.id}/learn/?module={module.id}")
 
-        mp.is_completed = True
-        if not mp.completed_at:
-            mp.completed_at = timezone.now()
-        mp.save()
+        mp, comp_res = _sync_module_and_course_completion(
+            request,
+            enrolment,
+            module,
+            profile,
+            mp=mp,
+        )
 
-        # Check if all program modules are now complete
-        total_modules = enrolment.program.modules.count()
-        completed_modules = enrolment.module_progresses.filter(is_completed=True).count()
-
-        if completed_modules >= total_modules and total_modules > 0:
-            comp_res = _finalize_course_completion(request, enrolment, profile)
-            if comp_res['just_completed']:
-                if comp_res['certificate_earned'] and enrolment.certificate_id:
-                    messages.success(
-                        request,
-                        f"Outstanding Achievement! You have completed '{enrolment.program.title}' and earned your accredited Kodafriq Certificate!"
-                    )
-                    return redirect('training:certificate', certificate_id=enrolment.certificate_id)
-                messages.info(
+        if comp_res['just_completed']:
+            if comp_res['certificate_earned'] and enrolment.certificate_id:
+                messages.success(
                     request,
-                    f"Congratulations! You completed '{enrolment.program.title}'. Certificate issuance is manual for this course and awaits your course creator's approval."
+                    f"Outstanding Achievement! You have completed '{enrolment.program.title}' and earned your accredited Kodafriq Certificate!"
                 )
-                return redirect('training:detail', pk=enrolment.program.id)
+                return redirect('training:certificate', certificate_id=enrolment.certificate_id)
+            messages.info(
+                request,
+                f"Congratulations! You completed '{enrolment.program.title}'. Certificate issuance is manual for this course and awaits your course creator's approval."
+            )
+            return redirect('training:detail', pk=enrolment.program.id)
 
         next_incomplete = enrolment.module_progresses.filter(is_completed=False).select_related('module').order_by('module__order').first()
         if next_incomplete:
