@@ -346,13 +346,13 @@ def archive_dormant_leads(days_threshold=90, performed_by=None):
     }
 
 
-def sync_candidate_availability_to_growth(candidate_profile, performed_by=None):
+def sync_candidate_availability_to_growth(candidate_profile, performed_by=None, max_leads: int = 10):
     """
     Synchronizes candidate status changes with GrowthOS TalentReverseMatches:
     - If a candidate is NOT_LOOKING or on an ACTIVE full-time contract:
-      de-shortlists matches and re-evaluates lead talent fit scores.
-    - If a candidate becomes IMMEDIATELY available or receives certification:
-      recalculates reverse matches across relevant open vacancies.
+      de-shortlists existing matches and re-evaluates only those affected employer leads.
+    - If a candidate becomes available or updates credentials:
+      recalculates reverse matches once across affected + top priority active leads.
     """
     is_unavailable = (
         candidate_profile.availability_status == CandidateProfile.Availability.NOT_LOOKING or
@@ -362,7 +362,7 @@ def sync_candidate_availability_to_growth(candidate_profile, performed_by=None):
     affected_matches = TalentReverseMatch.objects.filter(candidate=candidate_profile).select_related('lead')
     total_evaluated = affected_matches.count()
     updated_matches = 0
-    affected_leads = set()
+    affected_leads = {}
 
     if is_unavailable:
         for match in affected_matches:
@@ -370,17 +370,18 @@ def sync_candidate_availability_to_growth(candidate_profile, performed_by=None):
                 match.is_shortlisted = False
                 match.save(update_fields=['is_shortlisted'])
                 updated_matches += 1
-            affected_leads.add(match.lead)
+            affected_leads[match.lead_id] = match.lead
     else:
-        # Candidate is available -> scan relevant active leads for matches
+        for match in affected_matches:
+            affected_leads[match.lead_id] = match.lead
+        # Evaluate top priority active leads once (capped to avoid long synchronous HTTP stalls)
         roles_filter = Q(status__in=[EmployerLead.Status.LEAD, EmployerLead.Status.QUALIFIED, EmployerLead.Status.IN_PIPELINE])
-        active_leads = EmployerLead.objects.filter(roles_filter)[:50]
+        active_leads = EmployerLead.objects.filter(roles_filter).order_by('-hiring_intent_score', '-created_at')[:max_leads]
         for lead in active_leads:
-            compute_lead_reverse_matches(lead)
-            affected_leads.add(lead)
+            affected_leads[lead.id] = lead
 
-    # Recalculate talent fit score for affected employer leads
-    for lead in affected_leads:
+    # Recalculate intent and talent fit score ONCE per affected employer lead
+    for lead in affected_leads.values():
         lead.recalculate_intent_score()
         compute_lead_reverse_matches(lead)
 

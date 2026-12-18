@@ -13,14 +13,23 @@ from apps.growth_os.services.automation import sync_candidate_availability_to_gr
 logger = logging.getLogger(__name__)
 
 
+SCORE_TELEMETRY_FIELDS = frozenset({'kodafriq_verified_score', 'is_verified', 'is_employer_ready'})
+
+
 @receiver(post_save, sender=CandidateProfile)
-def candidate_profile_growth_sync(sender, instance, created, **kwargs):
+def candidate_profile_growth_sync(sender, instance, created, update_fields=None, **kwargs):
     """
     Whenever candidate availability or profile changes, automatically sync
     their readiness with active GrowthOS reverse match opportunities.
+    Skips score-only telemetry saves (e.g. GET /dashboard/candidate/) and blank
+    newly initialized profiles so candidate page loads stay instantaneous.
     """
+    if update_fields is not None and set(update_fields).issubset(SCORE_TELEMETRY_FIELDS):
+        return
+    if created and not (instance.headline or '').strip() and not instance.skills.exists():
+        return
     try:
-        sync_candidate_availability_to_growth(instance)
+        sync_candidate_availability_to_growth(instance, max_leads=10)
     except Exception as e:
         logger.warning(f"[GrowthOS Signals] Candidate profile sync failed for id={instance.id}: {e}")
 

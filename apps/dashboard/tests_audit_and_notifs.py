@@ -137,3 +137,39 @@ class AuditAndNotificationTests(TestCase):
         score_data = calculate_candidate_score(self.candidate_profile)
         self.candidate_profile.refresh_from_db()
         self.assertEqual(float(self.candidate_profile.kodafriq_verified_score), score_data['final_score'])
+
+    def test_platform_context_handles_exception_without_unbound_local(self):
+        """platform_context must initialize testimonials before try/except so errors never crash requests."""
+        from django.test import RequestFactory
+        from unittest.mock import patch
+        from apps.core.context_processors import platform_context
+
+        req = RequestFactory().get('/dashboard/candidate/')
+        with patch('apps.core.models.HomePageSetting.get_settings', side_effect=RuntimeError('db busy')):
+            ctx = platform_context(req)
+        self.assertEqual(ctx['testimonials'], [])
+
+    def test_candidate_dashboard_handles_null_experience_and_preloaded_skills(self):
+        """CandidateDashboardView tolerates null years_of_experience and optimizes job matching queries."""
+        self.candidate_profile.years_of_experience = None
+        score_data = calculate_candidate_score(self.candidate_profile)
+        self.assertGreaterEqual(score_data['final_score'], 0.0)
+        self.client.force_login(self.candidate_user)
+        resp = self.client.get(reverse('dashboard:candidate'))
+        self.assertEqual(resp.status_code, 200)
+
+    def test_candidate_dashboard_does_not_trigger_growth_os_lead_rescan(self):
+        """GET /dashboard/candidate/ must never invoke sync_candidate_availability_to_growth."""
+        from unittest.mock import patch
+
+        self.candidate_profile.years_of_experience = 2
+        self.candidate_profile.headline = 'Medical Coder'
+        self.candidate_profile.save()
+        self.candidate_profile.kodafriq_verified_score = 0
+        self.candidate_profile.save(update_fields=['kodafriq_verified_score'])
+
+        self.client.force_login(self.candidate_user)
+        with patch('apps.growth_os.signals.sync_candidate_availability_to_growth') as mock_sync:
+            resp = self.client.get(reverse('dashboard:candidate'))
+        self.assertEqual(resp.status_code, 200)
+        mock_sync.assert_not_called()

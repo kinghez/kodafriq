@@ -5,6 +5,7 @@ from django.db import models
 def platform_context(request):
     homepage_settings = None
     partner_organizations = []
+    testimonials = []
     active_announcements = []
     active_announcement = None
 

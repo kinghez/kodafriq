@@ -1,7 +1,7 @@
 from decimal import Decimal
 from apps.skills.models import CandidateSkill
 
-def calculate_job_match(job, candidate):
+def calculate_job_match(job, candidate, cand_skills_map=None):
     """
     Computes a smart match percentage (0.00 - 100.00) between a Job requisition
     and a CandidateProfile based on:
@@ -20,11 +20,12 @@ def calculate_job_match(job, candidate):
         s_score = 100.0
 
     # 2. Clinical Skill Alignment (40%)
-    req_skills = list(job.required_skills.select_related('skill').all())
-    if req_skills:
+    if cand_skills_map is None:
         cand_skills_map = {
             cs.skill_id: cs for cs in candidate.skills.all()
         }
+    req_skills = list(job.required_skills.select_related('skill').all())
+    if req_skills:
         total_weight = 0.0
         earned_weight = 0.0
 
@@ -45,7 +46,7 @@ def calculate_job_match(job, candidate):
 
         s_skills = (earned_weight / total_weight) * 100.0 if total_weight > 0 else 100.0
     else:
-        s_skills = 100.0 if candidate.skills.exists() else 70.0
+        s_skills = 100.0 if cand_skills_map else 70.0
 
     # 3. Experience Match (20%)
     req_exp = float(job.min_years_experience) if job.min_years_experience else 1.0

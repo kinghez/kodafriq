@@ -15,11 +15,11 @@ def calculate_candidate_score(profile):
     # 1. Fetch active weight configuration or fallback to defaults
     config = ScoreWeightConfig.objects.filter(is_active=True).first()
     if config:
-        w_assess = Decimal(str(config.assessment_weight)) / Decimal('100')
-        w_work = Decimal(str(config.work_performance_weight)) / Decimal('100')
-        w_train = Decimal(str(config.training_weight)) / Decimal('100')
-        w_exp = Decimal(str(config.professional_experience_weight)) / Decimal('100')
-        w_ready = Decimal(str(config.readiness_weight)) / Decimal('100')
+        w_assess = Decimal(str(config.assessment_weight or 0)) / Decimal('100')
+        w_work = Decimal(str(config.work_performance_weight or 0)) / Decimal('100')
+        w_train = Decimal(str(config.training_weight or 0)) / Decimal('100')
+        w_exp = Decimal(str(config.professional_experience_weight or 0)) / Decimal('100')
+        w_ready = Decimal(str(config.readiness_weight or 0)) / Decimal('100')
     else:
         w_assess = Decimal('0.40')
         w_work = Decimal('0.25')
@@ -35,7 +35,7 @@ def calculate_candidate_score(profile):
     )
     if attempts.exists():
         avg_score = attempts.aggregate(models.Avg('score_percentage'))['score_percentage__avg'] or 0
-        s_assess = Decimal(str(round(avg_score, 2)))
+        s_assess = min(Decimal('100.00'), max(Decimal('0.00'), Decimal(str(round(avg_score, 2)))))
     else:
         has_verified_skills = profile.skills.filter(status__in=['ASSESSED', 'KODAFRIQ_VERIFIED']).exists()
         s_assess = Decimal('65.00') if has_verified_skills else Decimal('0.00')
@@ -66,7 +66,7 @@ def calculate_candidate_score(profile):
             s_train = Decimal('0.00')
 
     # 5. Component 4: Professional Experience (0 - 100)
-    years = profile.years_of_experience
+    years = profile.years_of_experience or 0
     s_exp = min(Decimal('100.00'), Decimal(str(years * 18)))
 
     # 6. Component 5: Professional Readiness (0 - 100)
@@ -95,28 +95,35 @@ def calculate_candidate_score(profile):
 
     # 8. Update Verification and Employer Readiness Status
     is_verified = profile.compute_verification_status()
-    profile.is_verified = is_verified
+    has_experience = ((profile.years_of_experience or 0) >= 1) or profile.work_experiences.exists()
+    new_employer_ready = bool(is_verified and has_experience and final_score >= Decimal('60.00'))
 
-    # Employer Readiness: Verified + Relevant Clinical Experience + Benchmark Score (>= 60)
-    has_experience = (profile.years_of_experience >= 1) or profile.work_experiences.exists()
-    if is_verified and has_experience and final_score >= Decimal('60.00'):
-        profile.is_employer_ready = True
-    else:
-        profile.is_employer_ready = False
-        
-    profile.kodafriq_verified_score = final_score
-    profile.save(update_fields=['kodafriq_verified_score', 'is_verified', 'is_employer_ready'])
-
-    # 9. Record in ScoreLog
-    ScoreLog.objects.create(
-        candidate=profile,
-        final_score=final_score,
-        assessment_component=s_assess,
-        work_component=s_work,
-        training_component=s_train,
-        experience_component=s_exp,
-        readiness_component=s_ready
+    prev_score = profile.kodafriq_verified_score
+    score_changed = (
+        prev_score is None
+        or Decimal(str(prev_score)).quantize(Decimal('0.01')) != final_score
+        or bool(profile.is_verified) != bool(is_verified)
+        or bool(profile.is_employer_ready) != new_employer_ready
     )
+
+    profile.is_verified = is_verified
+    profile.is_employer_ready = new_employer_ready
+    profile.kodafriq_verified_score = final_score
+
+    if score_changed:
+        profile.save(update_fields=['kodafriq_verified_score', 'is_verified', 'is_employer_ready'])
+
+    # 9. Record in ScoreLog when score changes or on initial computation
+    if score_changed or not ScoreLog.objects.filter(candidate=profile).exists():
+        ScoreLog.objects.create(
+            candidate=profile,
+            final_score=final_score,
+            assessment_component=s_assess,
+            work_component=s_work,
+            training_component=s_train,
+            experience_component=s_exp,
+            readiness_component=s_ready
+        )
 
     return {
         'final_score': float(final_score),

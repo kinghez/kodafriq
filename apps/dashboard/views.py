@@ -53,7 +53,7 @@ class CandidateDashboardView(LoginRequiredMixin, TemplateView):
             bool(profile.headline),
             bool(profile.phone),
             bool(profile.location),
-            bool(profile.years_of_experience > 0),
+            bool((profile.years_of_experience or 0) > 0),
             bool(profile.bio),
             bool(profile.resume_file),
             bool(profile.certifications.exists()),
@@ -98,12 +98,13 @@ class CandidateDashboardView(LoginRequiredMixin, TemplateView):
             employer__user__role=User.Role.EMPLOYER,
             employer__user__is_staff=False,
             employer__user__is_superuser=False
-        ).select_related('employer').prefetch_related('required_skills__skill')
+        ).select_related('employer').prefetch_related('required_skills__skill').order_by('-created_at')[:50]
         applied_job_ids = set(profile.applications.values_list('job_id', flat=True))
+        cand_skills_map = {cs.skill_id: cs for cs in profile.skills.all()}
 
         matched_jobs = []
         for job in active_jobs:
-            match_pct = calculate_job_match(job, profile)
+            match_pct = calculate_job_match(job, profile, cand_skills_map=cand_skills_map)
             matched_jobs.append({
                 'job': job,
                 'match_percentage': match_pct,
@@ -160,7 +161,7 @@ class CandidateProfileEditView(LoginRequiredMixin, View):
                 bool(profile.headline),
                 bool(profile.phone),
                 bool(profile.location),
-                bool(profile.years_of_experience > 0),
+                bool((profile.years_of_experience or 0) > 0),
                 bool(profile.bio),
                 bool(profile.profile_photo),
                 bool(profile.resume_file),
