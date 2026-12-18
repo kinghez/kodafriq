@@ -13,6 +13,7 @@ urlpatterns = [
     path('lead-sourcing/', views.AutomatedLeadSourcingView.as_view(), name='lead_sourcing'),
     path('sourcing/', views.AutomatedLeadSourcingView.as_view(), name='sourcing_alias'),
     path('leads/', views.EmployerLeadListView.as_view(), name='lead_list'),
+    path('contacts/', views.ContactsDirectoryView.as_view(), name='contacts_directory'),
     path('leads/add/', views.EmployerLeadCreateView.as_view(), name='lead_create'),
     path('leads/import/', views.EmployerLeadCSVImportView.as_view(), name='lead_import_csv'),
     path('leads/import/sample-csv/', views.DownloadSampleCSVView.as_view(), name='download_sample_csv'),

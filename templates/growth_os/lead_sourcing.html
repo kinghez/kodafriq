@@ -3,7 +3,8 @@
 
 {% block title %}Automated Employer Lead Sourcing | Kodafriq GrowthOS{% endblock %}
 
-{% block growth_os_header %}
+{% block extra_css %}
+{{ block.super }}
 <style>
     .ls-container {
         font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -322,6 +323,10 @@
         }
     }
 </style>
+{% endblock %}
+
+{% block growth_os_header %}
+{{ block.super }}
 
 <!-- Top Breadcrumb & Status Bar -->
 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; flex-wrap: wrap; gap: 12px;">

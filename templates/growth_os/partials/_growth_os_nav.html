@@ -1,0 +1,52 @@
+<div class="gos-tabs-bar{% if compact %} gos-tabs-bar-compact{% endif %}" data-gos-tabs-wrapper>
+    <button type="button" class="gos-tab-scroll-btn gos-tab-scroll-prev" aria-label="Scroll tabs left" title="Scroll tabs left" onclick="scrollGrowthOSTabs(this, -260)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+    </button>
+
+    <nav class="gos-tabs-nav" aria-label="GrowthOS Sections">
+        <a href="{% url 'growth_os:dashboard' %}" class="gos-tab-link {% if request.resolver_match.view_name == 'growth_os:dashboard' %}active{% endif %}">
+            <i data-feather="pie-chart" style="width: 15px; height: 15px;"></i>
+            <span>Overview</span>
+        </a>
+        <a href="{% url 'growth_os:pipeline_kanban' %}" class="gos-tab-link {% if 'pipeline' in request.resolver_match.view_name %}active{% endif %}">
+            <i data-feather="columns" style="width: 15px; height: 15px;"></i>
+            <span>Pipeline</span>
+        </a>
+        <a href="{% url 'growth_os:lead_list' %}" class="gos-tab-link {% if request.resolver_match.view_name == 'growth_os:lead_list' or request.resolver_match.view_name == 'growth_os:lead_detail' or request.resolver_match.view_name == 'growth_os:lead_create' or request.resolver_match.view_name == 'growth_os:lead_edit' or request.resolver_match.view_name == 'growth_os:lead_convert' or request.resolver_match.view_name == 'growth_os:lead_import_csv' %}active{% endif %}">
+            <i data-feather="briefcase" style="width: 15px; height: 15px;"></i>
+            <span>Directory</span>
+        </a>
+        <a href="{% url 'growth_os:contacts_directory' %}" class="gos-tab-link {% if 'contacts' in request.resolver_match.view_name %}active{% endif %}">
+            <i data-feather="phone-call" style="width: 15px; height: 15px;"></i>
+            <span>Contacts</span>
+        </a>
+        <a href="{% url 'growth_os:discovery_hub' %}" class="gos-tab-link {% if 'discovery' in request.resolver_match.view_name %}active{% endif %}">
+            <i data-feather="compass" style="width: 15px; height: 15px;"></i>
+            <span>Discovery</span>
+        </a>
+        <a href="{% url 'growth_os:hiring_intent' %}" class="gos-tab-link {% if 'intent' in request.resolver_match.view_name or 'signals' in request.resolver_match.view_name %}active{% endif %}">
+            <i data-feather="activity" style="width: 15px; height: 15px;"></i>
+            <span>Hiring Signals</span>
+        </a>
+        <a href="{% url 'growth_os:lead_sourcing' %}" class="gos-tab-link {% if 'sourcing' in request.resolver_match.view_name %}active{% endif %}">
+            <i data-feather="navigation" style="width: 15px; height: 15px;"></i>
+            <span>Lead Sourcing</span>
+        </a>
+        <a href="{% url 'growth_os:outreach_queue' %}" class="gos-tab-link {% if 'outreach' in request.resolver_match.view_name %}active{% endif %}">
+            <i data-feather="send" style="width: 15px; height: 15px;"></i>
+            <span>Outreach</span>
+        </a>
+        <a href="{% url 'growth_os:reports_digest' %}" class="gos-tab-link {% if 'reports' in request.resolver_match.view_name %}active{% endif %}">
+            <i data-feather="bar-chart-2" style="width: 15px; height: 15px;"></i>
+            <span>Reports</span>
+        </a>
+        <a href="{% url 'growth_os:automation_dashboard' %}" class="gos-tab-link {% if 'automation' in request.resolver_match.view_name %}active{% endif %}">
+            <i data-feather="cpu" style="width: 15px; height: 15px;"></i>
+            <span>Automation</span>
+        </a>
+    </nav>
+
+    <button type="button" class="gos-tab-scroll-btn gos-tab-scroll-next" aria-label="Scroll tabs right" title="Scroll tabs right" onclick="scrollGrowthOSTabs(this, 260)">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+    </button>
+</div>

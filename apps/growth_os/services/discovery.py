@@ -997,24 +997,25 @@ def import_discovered_lead(data: dict, assigned_staff=None, scrape_website: bool
         # Save active job title from job-board connectors directly as a HiringSignal
         job_title = (data.get('job_title') or '').strip()
         if job_title:
-            from apps.growth_os.services.scraper import ROLE_PATTERNS, extract_skills_from_text
-            role_cat = HiringSignal.RoleCategory.OTHER
-            for cat, pattern in ROLE_PATTERNS:
-                if pattern.search(job_title):
-                    role_cat = cat
-                    break
-            HiringSignal.objects.get_or_create(
-                lead=lead,
-                job_title=job_title[:150],
-                defaults={
-                    'role_category': role_cat,
-                    'job_url': (data.get('job_url') or data.get('careers_url') or '')[:200],
-                    'extracted_skills': extract_skills_from_text(f"{job_title} {data.get('snippet', '')}")[:8],
-                    'days_open': 1,
-                    'is_active': True,
-                    'raw_description': data.get('snippet', ''),
-                }
-            )
+            from apps.growth_os.services.scraper import ROLE_PATTERNS, extract_skills_from_text, is_valid_job_title
+            if is_valid_job_title(job_title):
+                role_cat = HiringSignal.RoleCategory.OTHER
+                for cat, pattern in ROLE_PATTERNS:
+                    if pattern.search(job_title):
+                        role_cat = cat
+                        break
+                HiringSignal.objects.get_or_create(
+                    lead=lead,
+                    job_title=job_title[:150],
+                    defaults={
+                        'role_category': role_cat,
+                        'job_url': (data.get('job_url') or data.get('careers_url') or '')[:200],
+                        'extracted_skills': extract_skills_from_text(f"{job_title} {data.get('snippet', '')}")[:8],
+                        'days_open': 1,
+                        'is_active': True,
+                        'raw_description': data.get('snippet', ''),
+                    }
+                )
 
         calculate_lead_intent_score(lead)
         compute_lead_reverse_matches(lead)

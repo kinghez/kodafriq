@@ -3,7 +3,8 @@
 
 {% block title %}Employer Lead Discovery | Kodafriq GrowthOS{% endblock %}
 
-{% block growth_os_header %}
+{% block extra_css %}
+{{ block.super }}
 <style>
     /* Responsive Styling for GrowthOS Employer Discovery Hub */
     .disc-kpi-grid {
@@ -175,6 +176,10 @@
         }
     }
 </style>
+{% endblock %}
+
+{% block growth_os_header %}
+{{ block.super }}
 
 <!-- Top Breadcrumb & Status Bar -->
 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
@@ -223,7 +228,7 @@
     <!-- 4 Top Metric Cards (100% Live DB Data + Sparklines) -->
     <div class="disc-kpi-grid">
         <!-- Card 1: Total Employers -->
-        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.02); display: flex; justify-content: space-between; align-items: flex-end;">
+        <div class="gos-kpi-card" data-accent="blue" style="display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 0;">
             <div>
                 <div style="width: 36px; height: 36px; border-radius: 8px; background: #e0f2fe; color: #0284c7; display: flex; align-items: center; justify-content: center; margin-bottom: 12px;">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -254,7 +259,7 @@
         </div>
 
         <!-- Card 2: Qualified Leads -->
-        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.02); display: flex; justify-content: space-between; align-items: flex-end;">
+        <div class="gos-kpi-card" data-accent="emerald" style="display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 0;">
             <div>
                 <div style="width: 36px; height: 36px; border-radius: 8px; background: #dcfce7; color: #16a34a; display: flex; align-items: center; justify-content: center; margin-bottom: 12px;">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -283,7 +288,7 @@
         </div>
 
         <!-- Card 3: Countries Covered -->
-        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.02); display: flex; justify-content: space-between; align-items: flex-end;">
+        <div class="gos-kpi-card" data-accent="blue" style="display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 0;">
             <div>
                 <div style="width: 36px; height: 36px; border-radius: 8px; background: #e0f2fe; color: #0284c7; display: flex; align-items: center; justify-content: center; margin-bottom: 12px;">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -312,7 +317,7 @@
         </div>
 
         <!-- Card 4: New this week -->
-        <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.02); display: flex; justify-content: space-between; align-items: flex-end;">
+        <div class="gos-kpi-card" data-accent="purple" style="display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 0;">
             <div>
                 <div style="width: 36px; height: 36px; border-radius: 8px; background: #f3e8ff; color: #9333ea; display: flex; align-items: center; justify-content: center; margin-bottom: 12px;">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -343,7 +348,7 @@
     </div>
 
     <!-- Filter Card: Discover new employers -->
-    <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 22px 24px; margin-bottom: 24px; box-shadow: 0 1px 3px rgba(0,0,0,0.02);">
+    <div class="gos-card" style="padding: 22px 24px; margin-bottom: 24px;">
         <h2 style="font-size: 1.05rem; font-weight: 700; color: #0f172a; margin: 0 0 16px 0;">
             Discover new employers
         </h2>

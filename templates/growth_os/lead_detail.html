@@ -97,7 +97,7 @@
             <!-- 1-Click Convert Action -->
             {% if not lead.converted_employer_profile %}
             <a href="{% url 'growth_os:lead_convert' lead.id %}" class="gos-btn-primary"
-                style="background: #059669; padding: 8px 14px; font-size: 0.82rem;"
+                style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); padding: 8px 15px; font-size: 0.82rem;"
                 title="1-Click Convert to Kodafriq Employer Profile & Contract">
                 <i data-feather="check-circle" style="width: 14px; height: 14px;"></i>
                 1-Click Convert to Employer
@@ -112,7 +112,7 @@
 
             <!-- Public Shortlist Link -->
             <a href="{% url 'growth_os:public_shortlist' lead.id %}" target="_blank" class="gos-btn-secondary"
-                style="border-color: #006fe6; color: #006fe6 !important;"
+                style="border-color: #93c5fd; color: #006fe6 !important; background: #eff6ff;"
                 title="View client-facing candidate shortlist dossier">
                 <i data-feather="external-link" style="width: 14px; height: 14px;"></i>
                 Public Shortlist
@@ -120,7 +120,7 @@
 
             <!-- Generate Outreach Pitch Button -->
             <button type="button" onclick="openGenerateOutreachModal()"
-                class="gos-btn-primary" style="background: #7c3aed; padding: 8px 14px; font-size: 0.82rem;"
+                class="gos-btn-primary" style="background: linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%); padding: 8px 15px; font-size: 0.82rem;"
                 title="Draft AI Outreach Pitch">
                 <i data-feather="zap" style="width: 14px; height: 14px;"></i>
                 + AI Outreach Pitch
@@ -160,7 +160,7 @@
 <!-- GrowthOS Dual-Score Diagnostics Panel -->
 <div class="gos-detail-scores-grid">
     <!-- Intent Score Box -->
-    <div class="gos-card" style="margin-bottom: 0; background: linear-gradient(180deg, #ffffff 0%, #fafafa 100%);">
+    <div class="gos-kpi-card" data-accent="{% if lead.hiring_intent_score >= 60 %}emerald{% elif lead.hiring_intent_score >= 30 %}amber{% else %}slate{% endif %}" style="margin-bottom: 0;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
             <div style="font-size: 0.82rem; font-weight: 700; color: #475569; text-transform: uppercase;">
                 Hiring Intent Score
@@ -198,7 +198,7 @@
     </div>
 
     <!-- Talent Fit Score Box -->
-    <div class="gos-card" style="margin-bottom: 0; background: linear-gradient(180deg, #ffffff 0%, #fafafa 100%);">
+    <div class="gos-kpi-card" data-accent="{% if lead.talent_fit_score >= 60 %}blue{% elif lead.talent_fit_score >= 30 %}amber{% else %}slate{% endif %}" style="margin-bottom: 0;">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
             <div style="font-size: 0.82rem; font-weight: 700; color: #475569; text-transform: uppercase;">
                 Kodafriq Talent Fit
@@ -704,6 +704,11 @@
 
                     <div
                         style="font-size: 0.78rem; color: #475569; background: #f8fafc; border-radius: 6px; padding: 8px 10px; max-height: 90px; overflow-y: auto; line-height: 1.4; white-space: pre-wrap; font-family: inherit; margin-bottom: 8px;">{{ msg.body_text }}</div>
+                    {% if msg.reply_notes %}
+                    <div style="font-size: 0.76rem; color: #065f46; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; line-height: 1.4;">
+                        <strong>Employer Reply:</strong><br>{{ msg.reply_notes|linebreaksbr }}
+                    </div>
+                    {% endif %}
 
                     <div style="display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
                         <button type="button"

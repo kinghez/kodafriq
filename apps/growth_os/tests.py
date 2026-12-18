@@ -1727,6 +1727,7 @@ class GrowthOSMobileResponsiveTemplateTests(TestCase):
         pages = [
             reverse('growth_os:dashboard'),
             reverse('growth_os:lead_list'),
+            reverse('growth_os:contacts_directory'),
             reverse('growth_os:lead_create'),
             reverse('growth_os:lead_edit', args=[self.lead.id]),
             reverse('growth_os:lead_import_csv'),
@@ -2464,6 +2465,411 @@ class GrowthOSMatchingOpenRouterAndTemplateFixTests(TestCase):
         self.assertTrue(res['skipped_job_board_flood'])
         self.assertEqual(res['vacancies_detected'], 0)
         self.assertEqual(lead.vacancies.count(), 0)
+
+
+class GrowthOSContactsAndModernUITests(TestCase):
+    """
+    Verifies:
+    - Horizontal scrolling GrowthOS tab bar exposes all 10 tabs (including Contacts & Automation) across pages
+    - Contacts tab renders employers & contact details, filters by reachability/search/country, exports CSV
+    - Contacts CRUD (company contact edit, decision-maker add/edit/verify/primary/delete, website scan)
+    - RBAC protection still blocks unpermitted staff on /growth-os/contacts/
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.staff_user = User.objects.create_user(
+            username='contacts_staff',
+            email='contacts_staff@kodafriq.com',
+            password='Password123!',
+            role=User.Role.STAFF,
+        )
+        _grant_growth_os_permission(self.staff_user)
+
+        self.unpermitted_staff = User.objects.create_user(
+            username='no_perm_contacts',
+            email='noperm@kodafriq.com',
+            password='Password123!',
+            role=User.Role.STAFF,
+            is_staff=True,
+        )
+
+        self.lead_with_contact = EmployerLead.objects.create(
+            company_name='Acme Cloud Health',
+            domain='acmecloud.io',
+            website='https://acmecloud.io',
+            phone='+1 555-202-3300',
+            contact_email='talent@acmecloud.io',
+            country='United States',
+            city='Austin, TX',
+            industry_vertical=EmployerLead.IndustryVertical.IT_CLOUD_DEVOPS,
+            hiring_intent_score=65,
+            talent_fit_score=70,
+            social_links={'linkedin': 'https://www.linkedin.com/company/acmecloud'},
+        )
+        self.dm_contact = LeadContact.objects.create(
+            lead=self.lead_with_contact,
+            full_name='Laura Patel',
+            job_title='VP Engineering',
+            email='laura@acmecloud.io',
+            phone='+1 555-202-3399',
+            is_primary=True,
+            verification_status=LeadContact.VerificationStatus.UNVERIFIED,
+        )
+
+        self.lead_missing = EmployerLead.objects.create(
+            company_name='NoContact Clinic Ltd',
+            domain='nocontactclinic.co.uk',
+            website='https://nocontactclinic.co.uk',
+            country='United Kingdom',
+            city='London',
+            industry_vertical=EmployerLead.IndustryVertical.HOSPITAL_CLINIC,
+            hiring_intent_score=20,
+            talent_fit_score=40,
+        )
+
+    def test_horizontal_tab_slider_contains_contacts_and_automation_everywhere(self):
+        self.client.login(username='contacts_staff', password='Password123!')
+        pages = [
+            reverse('growth_os:dashboard'),
+            reverse('growth_os:lead_list'),
+            reverse('growth_os:outreach_queue'),
+            reverse('growth_os:contacts_directory'),
+            reverse('growth_os:pipeline_kanban'),
+            reverse('growth_os:discovery_hub'),
+            reverse('growth_os:hiring_intent'),
+            reverse('growth_os:lead_sourcing'),
+            reverse('growth_os:automation_dashboard'),
+            reverse('growth_os:reports_digest'),
+        ]
+        for url in pages:
+            res = self.client.get(url)
+            self.assertEqual(res.status_code, 200, f'Expected 200 for {url}')
+            html = res.content.decode('utf-8')
+            self.assertIn('<div class="gos-header-banner">', html, f'Expected unified banner on {url}')
+            self.assertIn('data-gos-tabs-wrapper', html)
+            self.assertIn('gos-tab-scroll-next', html)
+            self.assertIn('scrollGrowthOSTabs', html)
+            self.assertIn('nav.scrollLeft', html)
+            self.assertNotIn('activeTab.scrollIntoView', html)
+            self.assertIn('<span>Contacts</span>', html)
+            self.assertIn('<span>Automation</span>', html)
+
+    def test_contacts_rbac_and_filters_and_csv_export(self):
+        self.client.login(username='no_perm_contacts', password='Password123!')
+        blocked = self.client.get(reverse('growth_os:contacts_directory'))
+        self.assertEqual(blocked.status_code, 302)
+        self.assertIn('/dashboard/staff/', blocked.url)
+
+        self.client.login(username='contacts_staff', password='Password123!')
+        res = self.client.get(reverse('growth_os:contacts_directory'))
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, 'Acme Cloud Health')
+        self.assertContains(res, 'NoContact Clinic Ltd')
+        self.assertContains(res, '+1 555-202-3300')
+        self.assertContains(res, 'talent@acmecloud.io')
+        self.assertContains(res, 'Laura Patel')
+
+        # Reachability filter: missing only
+        res_missing = self.client.get(reverse('growth_os:contacts_directory') + '?reachability=missing')
+        self.assertContains(res_missing, 'NoContact Clinic Ltd')
+        self.assertNotContains(res_missing, 'Acme Cloud Health')
+
+        # Search by decision maker email
+        res_q = self.client.get(reverse('growth_os:contacts_directory') + '?q=laura@acmecloud.io')
+        self.assertContains(res_q, 'Acme Cloud Health')
+        self.assertNotContains(res_q, 'NoContact Clinic Ltd')
+
+        # CSV export
+        csv_res = self.client.get(reverse('growth_os:contacts_directory') + '?export=csv&reachability=email')
+        self.assertEqual(csv_res.status_code, 200)
+        self.assertIn('kodafriq_growth_os_contacts.csv', csv_res['Content-Disposition'])
+        csv_body = csv_res.content.decode('utf-8')
+        self.assertIn('Acme Cloud Health', csv_body)
+        self.assertIn('Laura Patel', csv_body)
+        self.assertNotIn('NoContact Clinic Ltd', csv_body)
+
+    def test_contacts_crud_verify_and_scan_actions(self):
+        self.client.login(username='contacts_staff', password='Password123!')
+        contacts_url = reverse('growth_os:contacts_directory')
+
+        # 1. Update company phone & email
+        r1 = self.client.post(contacts_url, {
+            'action': 'update_company_contact',
+            'lead_id': str(self.lead_missing.id),
+            'phone': '+44 20 7946 0888',
+            'contact_email': 'hr@nocontactclinic.co.uk',
+            'careers_url': 'https://nocontactclinic.co.uk/careers',
+            'next': contacts_url,
+        })
+        self.assertEqual(r1.status_code, 302)
+        self.lead_missing.refresh_from_db()
+        self.assertEqual(self.lead_missing.phone, '+44 20 7946 0888')
+        self.assertEqual(self.lead_missing.contact_email, 'hr@nocontactclinic.co.uk')
+        self.assertEqual(self.lead_missing.crm_opportunity.stage, CRMOpportunity.Stage.STAGE_4_CONTACT_IDENTIFIED)
+
+        # 2. Invalid email rejected cleanly
+        r_bad = self.client.post(contacts_url, {
+            'action': 'update_company_contact',
+            'lead_id': str(self.lead_missing.id),
+            'phone': '123',
+            'contact_email': 'not-an-email',
+            'next': contacts_url,
+        })
+        self.assertEqual(r_bad.status_code, 302)
+        self.lead_missing.refresh_from_db()
+        self.assertEqual(self.lead_missing.contact_email, 'hr@nocontactclinic.co.uk')
+
+        # 3. Add decision maker + verify boost
+        r2 = self.client.post(contacts_url, {
+            'action': 'add_contact',
+            'lead_id': str(self.lead_missing.id),
+            'full_name': 'Dr. Helen Brooks',
+            'job_title': 'Head of Clinical Recruiting',
+            'email': 'helen.brooks@nocontactclinic.co.uk',
+            'phone': '+44 20 7946 0889',
+            'verification_status': LeadContact.VerificationStatus.UNVERIFIED,
+            'is_primary': 'on',
+            'next': contacts_url,
+        })
+        self.assertEqual(r2.status_code, 302)
+        helen = LeadContact.objects.get(lead=self.lead_missing, email='helen.brooks@nocontactclinic.co.uk')
+        self.assertTrue(helen.is_primary)
+
+        prev_intent = self.lead_missing.hiring_intent_score
+        r3 = self.client.post(contacts_url, {
+            'action': 'toggle_verify_contact',
+            'contact_id': str(helen.id),
+            'verification_status': LeadContact.VerificationStatus.VERIFIED_VALID,
+            'next': contacts_url,
+        })
+        self.assertEqual(r3.status_code, 302)
+        helen.refresh_from_db()
+        self.lead_missing.refresh_from_db()
+        self.assertEqual(helen.verification_status, LeadContact.VerificationStatus.VERIFIED_VALID)
+        self.assertGreater(self.lead_missing.hiring_intent_score, prev_intent)
+
+        # 4. Update & delete contact
+        r4 = self.client.post(contacts_url, {
+            'action': 'update_contact',
+            'contact_id': str(helen.id),
+            'full_name': 'Dr. Helen Brooks-Smith',
+            'job_title': 'Chief People Officer',
+            'email': 'helen.brooks@nocontactclinic.co.uk',
+            'phone': '+44 20 7946 0899',
+            'verification_status': LeadContact.VerificationStatus.VERIFIED_VALID,
+            'is_primary': 'on',
+            'next': contacts_url,
+        })
+        self.assertEqual(r4.status_code, 302)
+        helen.refresh_from_db()
+        self.assertEqual(helen.full_name, 'Dr. Helen Brooks-Smith')
+
+        r5 = self.client.post(contacts_url, {
+            'action': 'delete_contact',
+            'contact_id': str(helen.id),
+            'next': contacts_url,
+        })
+        self.assertEqual(r5.status_code, 302)
+        self.assertFalse(LeadContact.objects.filter(id=helen.id).exists())
+
+    @patch('apps.growth_os.views.inspect_lead_career_page')
+    def test_contacts_scan_site_action_invokes_scraper(self, mock_scan):
+        mock_scan.return_value = {
+            'success': True,
+            'phone_found': '+44 20 7946 0900',
+            'email_found': 'jobs@nocontactclinic.co.uk',
+            'contacts_added': 1,
+            'social_count': 2,
+        }
+        self.client.login(username='contacts_staff', password='Password123!')
+        res = self.client.post(reverse('growth_os:contacts_directory'), {
+            'action': 'scan_contact',
+            'lead_id': str(self.lead_missing.id),
+            'next': reverse('growth_os:contacts_directory'),
+        }, follow=True)
+        self.assertEqual(res.status_code, 200)
+        mock_scan.assert_called_once()
+        self.assertContains(res, 'jobs@nocontactclinic.co.uk')
+
+    def test_shortlist_inquiry_syncs_reply_to_outreach_queue_and_detail(self):
+        from apps.growth_os.services.outreach_generator import generate_outreach_pitch
+
+        sent_msg = generate_outreach_pitch(
+            lead=self.lead_with_contact,
+            contact=self.dm_contact,
+            channel=OutreachMessage.Channel.EMAIL,
+            sequence_step=1,
+            use_ai=False,
+        )
+        sent_msg.status = OutreachMessage.Status.SENT
+        sent_msg.sent_at = timezone.now()
+        sent_msg.save()
+
+        # Prospective employer submits the interview request form on the public shortlist URL
+        inquire_res = self.client.post(
+            reverse('growth_os:public_shortlist_inquire', args=[self.lead_with_contact.id]),
+            data={
+                'full_name': 'David Okafor',
+                'work_email': 'david@acmecloud.io',
+                'phone': '+1 555-777-8899',
+                'requested_roles': 'Senior DevOps Engineer',
+                'message': 'Please send full CVs and Thursday interview times.',
+            },
+        )
+        self.assertEqual(inquire_res.status_code, 302)
+
+        sent_msg.refresh_from_db()
+        self.assertEqual(sent_msg.status, OutreachMessage.Status.REPLIED)
+        self.assertEqual(sent_msg.reply_classification, OutreachMessage.ReplyClassification.POSITIVE_MEETING)
+        self.assertIn('David Okafor', sent_msg.reply_notes)
+        self.assertIn('Thursday interview times', sent_msg.reply_notes)
+
+        self.client.login(username='contacts_staff', password='Password123!')
+        replied_queue = self.client.get(reverse('growth_os:outreach_queue') + '?status=REPLIED')
+        self.assertEqual(replied_queue.status_code, 200)
+        self.assertContains(replied_queue, 'Acme Cloud Health')
+        self.assertContains(replied_queue, 'David Okafor')
+
+        detail_res = self.client.get(reverse('growth_os:outreach_detail', args=[sent_msg.id]))
+        self.assertEqual(detail_res.status_code, 200)
+        self.assertContains(detail_res, 'Employer Reply / Shortlist Request')
+        self.assertContains(detail_res, 'Please send full CVs and Thursday interview times.')
+
+        # Also test inbound shortlist reply on a lead with NO prior OutreachMessage
+        no_msg_res = self.client.post(
+            reverse('growth_os:public_shortlist_inquire', args=[self.lead_missing.id]),
+            data={
+                'full_name': 'Clare Mensah',
+                'work_email': 'clare@nocontactclinic.co.uk',
+                'phone': '',
+                'requested_roles': 'Medical Biller',
+                'message': 'Ready to interview billing specialists next week.',
+            },
+        )
+        self.assertEqual(no_msg_res.status_code, 302)
+        inbound = OutreachMessage.objects.filter(lead=self.lead_missing, status=OutreachMessage.Status.REPLIED).first()
+        self.assertIsNotNone(inbound)
+        self.assertIn('Clare Mensah', inbound.reply_notes)
+
+    def test_strict_headline_matching_blog_title_filter_and_three_candidate_shortlist_parity(self):
+        from apps.skills.models import SkillCategory, Skill, CandidateSkill
+        from apps.growth_os.services.matcher import compute_lead_reverse_matches, get_public_shortlist_matches
+        from apps.growth_os.services.outreach_generator import generate_outreach_pitch
+        from apps.growth_os.services.scraper import is_valid_job_title
+
+        # 1. Verify blog / marketing phrases are rejected as job titles while authentic titles pass
+        self.assertFalse(is_valid_job_title('How to Hire a Full Stack Developer'))
+        self.assertFalse(is_valid_job_title('and Which Side Should Be Deep'))
+        self.assertFalse(is_valid_job_title('Retention, adoption and technical support.'))
+        self.assertTrue(is_valid_job_title('Data Analyst'))
+        self.assertTrue(is_valid_job_title('Risk & Compliance Analyst'))
+        self.assertTrue(is_valid_job_title('Senior Inpatient Medical Coder'))
+
+        tech_lead = EmployerLead.objects.create(
+            company_name='VectorShield Cyber',
+            domain='vectorshield.io',
+            website='https://vectorshield.io',
+            contact_email='hiring@vectorshield.io',
+            industry_vertical=EmployerLead.IndustryVertical.IT_CYBERSECURITY,
+            assigned_staff=self.staff_user,
+        )
+        # Include historical scraped blog noise alongside genuine vacancies
+        HiringSignal.objects.create(lead=tech_lead, job_title='How to Hire a Full Stack Developer', is_active=True)
+        HiringSignal.objects.create(lead=tech_lead, job_title='Retention, adoption and technical support.', is_active=True)
+        vac_data = HiringSignal.objects.create(
+            lead=tech_lead,
+            job_title='Data Analyst',
+            role_category=HiringSignal.RoleCategory.DATA_AI,
+            extracted_skills=['SQL', 'Power BI', 'Python', 'Analytics'],
+            is_active=True,
+        )
+
+        # Medical coder who appended "Certified Data Analyst" must NOT leak onto non-healthcare shortlist
+        u_med = User.objects.create_user(
+            username='cand_paul_med',
+            email='paul.med@kodafriq.com',
+            first_name='Paul',
+            last_name='Eze',
+            password='Password123!',
+            role=User.Role.CANDIDATE,
+        )
+        paul_profile, _ = CandidateProfile.objects.get_or_create(user=u_med)
+        paul_profile.headline = 'OP/IP Medical Coder (ICD-10-CM / CPT, HCPCS), Medical Billing Specialist, Certified Data Analyst'
+        paul_profile.is_verified = True
+        paul_profile.is_employer_ready = True
+        paul_profile.years_of_experience = 5
+        paul_profile.availability_status = CandidateProfile.Availability.IMMEDIATE
+        paul_profile.save()
+
+        # Pre-seed a stale mismatched row for Paul to verify runtime/cleanup removal
+        TalentReverseMatch.objects.create(
+            lead=tech_lead,
+            vacancy=vac_data,
+            candidate=paul_profile,
+            match_score=Decimal('95.59'),
+            matched_skills=['Data Analyst', 'Data'],
+        )
+
+        # Create 5 genuine Data Analysts so we can prove both email AND public shortlist cap at 3
+        data_cat, _ = SkillCategory.objects.get_or_create(name='Data Analytics')
+        sql_skill, _ = Skill.objects.get_or_create(name='SQL', defaults={'category': data_cat})
+        bi_skill, _ = Skill.objects.get_or_create(name='Power BI', defaults={'category': data_cat})
+        genuine_cands = []
+        for idx, (fname, lname) in enumerate([('Nensokmwa', 'Bess'), ('Chidi', 'Okoro'), ('Amina', 'Sule'), ('Kofi', 'Boateng'), ('Tolu', 'Ade')]):
+            u = User.objects.create_user(
+                username=f'data_cand_{idx}',
+                email=f'data{idx}@kodafriq.com',
+                first_name=fname,
+                last_name=lname,
+                password='Password123!',
+                role=User.Role.CANDIDATE,
+            )
+            cp, _ = CandidateProfile.objects.get_or_create(user=u)
+            cp.headline = 'Senior Data Analyst | SQL, Power BI, Python & Analytics'
+            cp.is_verified = True
+            cp.is_employer_ready = True
+            cp.kodafriq_verified_score = Decimal(str(95 - idx))
+            cp.years_of_experience = 4
+            cp.availability_status = CandidateProfile.Availability.IMMEDIATE
+            cp.save()
+            CandidateSkill.objects.create(candidate=cp, skill=sql_skill)
+            CandidateSkill.objects.create(candidate=cp, skill=bi_skill)
+            genuine_cands.append(cp)
+
+        compute_lead_reverse_matches(tech_lead)
+        self.assertFalse(TalentReverseMatch.objects.filter(lead=tech_lead, candidate=paul_profile).exists())
+
+        outreach = generate_outreach_pitch(lead=tech_lead, use_ai=False)
+        self.assertIn('selected 3 vetted candidate(s)', outreach.body_text)
+        self.assertNotIn('How to Hire a Full Stack Developer', outreach.body_text)
+        self.assertNotIn('Paul E.', outreach.body_text)
+        self.assertNotIn('Medical Coder', outreach.body_text)
+
+        shortlist_res = self.client.get(reverse('growth_os:public_shortlist', args=[tech_lead.id]))
+        self.assertEqual(shortlist_res.status_code, 200)
+        shortlist_html = shortlist_res.content.decode('utf-8')
+        # Count parity: email selected 3, shortlist page displays the exact same 3 (not 10!)
+        self.assertIn('Matched Candidate Dossiers (3)', shortlist_html)
+        self.assertNotIn('Paul E.', shortlist_html)
+        self.assertNotIn('OP/IP Medical Coder', shortlist_html)
+        self.assertNotIn('How to Hire a Full Stack Developer', shortlist_html)
+        self.assertNotIn('Retention, adoption and technical support', shortlist_html)
+
+        # Verify manual staff shortlisting of 2 specific picks syncs across BOTH email and shortlist page
+        first_two = list(TalentReverseMatch.objects.filter(lead=tech_lead).order_by('-match_score')[:2])
+        for tm in first_two:
+            tm.is_shortlisted = True
+            tm.save(update_fields=['is_shortlisted'])
+        matches, is_curated = get_public_shortlist_matches(tech_lead)
+        self.assertTrue(is_curated)
+        self.assertEqual(len(matches), 2)
+        outreach_curated = generate_outreach_pitch(lead=tech_lead, use_ai=False)
+        self.assertIn('selected 2 vetted candidate(s)', outreach_curated.body_text)
+        curated_html = self.client.get(reverse('growth_os:public_shortlist', args=[tech_lead.id])).content.decode('utf-8')
+        self.assertIn('Shortlisted Candidate Dossiers (2)', curated_html)
+
+
 
 
 

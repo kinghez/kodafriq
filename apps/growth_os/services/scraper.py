@@ -561,7 +561,23 @@ def _save_scraped_contacts_to_lead(lead: EmployerLead, contact_info: dict) -> di
 NON_JOB_LINE_RE = re.compile(
     r'\b(?:solutions?\s+for|services?\s+for|platform\s+for|learn\s+more|read\s+more|about\s+us|'
     r'contact\s+us|our\s+(?:services|team|story|mission|solutions)|privacy\s+policy|terms\s+of|why\s+|'
-    r'how\s+we|trusted\s+by|built\s+for|designed\s+for)\b',
+    r'how\s+to|what\s+is|why\s+(?:you|we|our|they|do|does|hire|use|build)|guide\s+to|'
+    r'best\s+practices|should\s+be|which\s+side|things?\s+to\s+know|tips?\s+for|steps?\s+to|'
+    r'case\s+stud(?:y|ies)|white\s*paper|e-?book|webinar|blog\s+post|read\s+the\s+article|'
+    r'how\s+we|trusted\s+by|built\s+for|designed\s+for|\bvs\.?\b|\bversus\b)\b',
+    re.IGNORECASE,
+)
+
+ARTICLE_OPENING_RE = re.compile(
+    r'^(?:and|or|but|with|for|that|which|how|why|when|what)\s+',
+    re.IGNORECASE,
+)
+
+ROLE_SUFFIX_NOUN_RE = re.compile(
+    r'\b(?:developer|engineer|programmer|architect|coder|biller|auditor|analyst|scientist|'
+    r'accountant|bookkeeper|controller|specialist|coordinator|representative|agent|'
+    r'administrator|manager|director|lead|head|officer|tester|consultant|technician|'
+    r'recruiter|designer)\s*$',
     re.IGNORECASE,
 )
 
@@ -571,14 +587,33 @@ JOB_BOARD_PAGE_SIGNALS = (
 )
 
 
+def is_valid_job_title(text: str) -> bool:
+    """
+    Validates that a scraped or imported string looks like an authentic job vacancy title
+    rather than a blog headline, hiring guide question, or marketing feature bullet.
+    """
+    clean = re.sub(r'\s+', ' ', (text or '')).strip()
+    if not clean or len(clean) > 85 or len(clean) < 4:
+        return False
+    # Full prose sentences or questions ending with punctuation are not job titles
+    if clean.endswith(('.', '?', '!')):
+        return False
+    if ARTICLE_OPENING_RE.search(clean):
+        return False
+    if NON_JOB_LINE_RE.search(clean):
+        return False
+    # Reject prose feature lists such as "Retention, adoption and technical support"
+    if ',' in clean and ' and ' in clean.lower() and not ROLE_SUFFIX_NOUN_RE.search(clean):
+        return False
+    # Reject long blog/paragraph headings (> 11 alphanumeric words)
+    if len(re.findall(r'[A-Za-z0-9]+', clean)) > 11:
+        return False
+    return True
+
+
 def _is_plausible_job_title_element(el, text: str, page_is_careers: bool) -> bool:
     """Filters out marketing paragraphs/sentences so only authentic vacancy headings/links are extracted."""
-    if not text or len(text) > 90 or len(text) < 5:
-        return False
-    # Full prose sentences ending in periods are marketing copy, not job titles
-    if text.endswith('.'):
-        return False
-    if NON_JOB_LINE_RE.search(text):
+    if not is_valid_job_title(text):
         return False
     # On non-career homepages, only inspect headings or explicit job-URL anchors, never generic <p>/<li> blurbs
     if not page_is_careers:

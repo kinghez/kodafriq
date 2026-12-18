@@ -3,7 +3,8 @@
 
 {% block title %}Employer Sales CRM &amp; Opportunity Management — Sales Pipeline Kanban | Kodafriq GrowthOS{% endblock %}
 
-{% block growth_os_header %}
+{% block extra_css %}
+{{ block.super }}
 <style>
     .crm-shell {
         font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -762,6 +763,10 @@
         }
     }
 </style>
+{% endblock %}
+
+{% block growth_os_header %}
+{{ block.super }}
 
 <!-- Breadcrumb & Top Bar -->
 <div class="crm-top-bar">

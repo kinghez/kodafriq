@@ -5,90 +5,76 @@
 
 {% block growth_os_content %}
 <!-- Queue Overview Metric Cards -->
-<div
-    style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 24px;">
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(225px, 1fr)); gap: 16px; margin-bottom: 24px;">
     <a href="?status=DRAFT_PENDING_APPROVAL" style="text-decoration: none; color: inherit;">
-        <div class="gos-card"
-            style="margin-bottom: 0; padding: 18px; border-left: 4px solid #f59e0b; transition: transform 0.15s ease;"
-            onmouseover="this.style.transform='translateY(-2px)'" onmouseout="this.style.transform='translateY(0)'">
-            <div style="display: flex; align-items: center; justify-content: space-between;">
+        <div class="gos-kpi-card" data-accent="amber">
+            <div class="gos-kpi-top">
                 <div>
-                    <div
-                        style="font-size: 0.78rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">
-                        Pending Review</div>
-                    <div style="font-size: 1.7rem; font-weight: 800; color: #091e42; margin-top: 4px;">{{ pending_count }}</div>
+                    <div class="gos-kpi-eyebrow">Pending Review</div>
+                    <div class="gos-kpi-val">{{ pending_count }}</div>
                 </div>
-                <div
-                    style="width: 42px; height: 42px; border-radius: 10px; background: #fffbeb; color: #f59e0b; display: flex; align-items: center; justify-content: center;">
+                <div class="gos-kpi-icon-well" style="background: #fffbeb; color: #d97706;">
                     <i data-feather="clock" style="width: 20px; height: 20px;"></i>
                 </div>
             </div>
-            <div style="font-size: 0.75rem; color: #f59e0b; font-weight: 600; margin-top: 8px;">Human-in-the-loop review
+            <div class="gos-kpi-foot">
+                <span style="color: #d97706;">Human-in-the-loop review</span>
+                <span style="color: #d97706;">Filter &rarr;</span>
             </div>
         </div>
     </a>
 
     <a href="?status=SENT" style="text-decoration: none; color: inherit;">
-        <div class="gos-card"
-            style="margin-bottom: 0; padding: 18px; border-left: 4px solid #006fe6; transition: transform 0.15s ease;"
-            onmouseover="this.style.transform='translateY(-2px)'" onmouseout="this.style.transform='translateY(0)'">
-            <div style="display: flex; align-items: center; justify-content: space-between;">
+        <div class="gos-kpi-card" data-accent="blue">
+            <div class="gos-kpi-top">
                 <div>
-                    <div
-                        style="font-size: 0.78rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">
-                        Approved & Sent</div>
-                    <div style="font-size: 1.7rem; font-weight: 800; color: #091e42; margin-top: 4px;">{{ sent_count }}
-                    </div>
+                    <div class="gos-kpi-eyebrow">Approved &amp; Sent</div>
+                    <div class="gos-kpi-val" style="color: #006fe6;">{{ sent_count }}</div>
                 </div>
-                <div
-                    style="width: 42px; height: 42px; border-radius: 10px; background: #eff6ff; color: #006fe6; display: flex; align-items: center; justify-content: center;">
+                <div class="gos-kpi-icon-well" style="background: #eff6ff; color: #006fe6;">
                     <i data-feather="send" style="width: 20px; height: 20px;"></i>
                 </div>
             </div>
-            <div style="font-size: 0.75rem; color: #006fe6; font-weight: 600; margin-top: 8px;">Active cadences</div>
+            <div class="gos-kpi-foot">
+                <span style="color: #006fe6;">Active cadences</span>
+                <span style="color: #006fe6;">Filter &rarr;</span>
+            </div>
         </div>
     </a>
 
     <a href="?status=REPLIED" style="text-decoration: none; color: inherit;">
-        <div class="gos-card"
-            style="margin-bottom: 0; padding: 18px; border-left: 4px solid #10b981; transition: transform 0.15s ease;"
-            onmouseover="this.style.transform='translateY(-2px)'" onmouseout="this.style.transform='translateY(0)'">
-            <div style="display: flex; align-items: center; justify-content: space-between;">
+        <div class="gos-kpi-card" data-accent="emerald">
+            <div class="gos-kpi-top">
                 <div>
-                    <div
-                        style="font-size: 0.78rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">
-                        Replies Recorded</div>
-                    <div style="font-size: 1.7rem; font-weight: 800; color: #091e42; margin-top: 4px;">{{ replied_count }}</div>
+                    <div class="gos-kpi-eyebrow">Replies Recorded</div>
+                    <div class="gos-kpi-val" style="color: #059669;">{{ replied_count }}</div>
                 </div>
-                <div
-                    style="width: 42px; height: 42px; border-radius: 10px; background: #ecfdf5; color: #10b981; display: flex; align-items: center; justify-content: center;">
+                <div class="gos-kpi-icon-well" style="background: #ecfdf5; color: #059669;">
                     <i data-feather="message-circle" style="width: 20px; height: 20px;"></i>
                 </div>
             </div>
-            <div style="font-size: 0.75rem; color: #10b981; font-weight: 600; margin-top: 8px;">Prospect interest logged
+            <div class="gos-kpi-foot">
+                <span style="color: #059669;">Prospect interest logged</span>
+                <span style="color: #059669;">Filter &rarr;</span>
             </div>
         </div>
     </a>
 
     <a href="?status=ALL" style="text-decoration: none; color: inherit;">
-        <div class="gos-card"
-            style="margin-bottom: 0; padding: 18px; border-left: 4px solid #64748b; transition: transform 0.15s ease;"
-            onmouseover="this.style.transform='translateY(-2px)'" onmouseout="this.style.transform='translateY(0)'">
-            <div style="display: flex; align-items: center; justify-content: space-between;">
+        <div class="gos-kpi-card" data-accent="slate">
+            <div class="gos-kpi-top">
                 <div>
-                    <div
-                        style="font-size: 0.78rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">
-                        Total Messages</div>
-                    <div style="font-size: 1.7rem; font-weight: 800; color: #091e42; margin-top: 4px;">{{ all_count }}
-                    </div>
+                    <div class="gos-kpi-eyebrow">Total Messages</div>
+                    <div class="gos-kpi-val">{{ all_count }}</div>
                 </div>
-                <div
-                    style="width: 42px; height: 42px; border-radius: 10px; background: #f8fafc; color: #64748b; display: flex; align-items: center; justify-content: center;">
+                <div class="gos-kpi-icon-well" style="background: #f1f5f9; color: #475569;">
                     <i data-feather="layers" style="width: 20px; height: 20px;"></i>
                 </div>
             </div>
-            <div style="font-size: 0.75rem; color: #64748b; font-weight: 600; margin-top: 8px;">Across all sequence
-                steps</div>
+            <div class="gos-kpi-foot">
+                <span>Across all sequence steps</span>
+                <span style="color: #091e42;">View all &rarr;</span>
+            </div>
         </div>
     </a>
 </div>
@@ -99,23 +85,23 @@
         <!-- Status Tabs -->
         <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
             <a href="?status=DRAFT_PENDING_APPROVAL{% if current_channel %}&channel={{ current_channel }}{% endif %}"
-                style="padding: 6px 14px; border-radius: 6px; font-size: 0.82rem; font-weight: 700; text-decoration: none; transition: all 0.2s; {% if current_status == 'DRAFT_PENDING_APPROVAL' %}background: #f59e0b; color: #ffffff;{% else %}background: #f1f5f9; color: #475569;{% endif %}">
+                style="padding: 7px 14px; border-radius: 9px; font-size: 0.82rem; font-weight: 700; text-decoration: none; transition: all 0.2s; {% if current_status == 'DRAFT_PENDING_APPROVAL' %}background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: #ffffff; box-shadow: 0 3px 10px rgba(217,119,6,0.28);{% else %}background: #f1f5f9; color: #475569;{% endif %}">
                 Pending Review ({{ pending_count }})
             </a>
             <a href="?status=SENT{% if current_channel %}&channel={{ current_channel }}{% endif %}"
-                style="padding: 6px 14px; border-radius: 6px; font-size: 0.82rem; font-weight: 700; text-decoration: none; transition: all 0.2s; {% if current_status == 'SENT' %}background: #006fe6; color: #ffffff;{% else %}background: #f1f5f9; color: #475569;{% endif %}">
+                style="padding: 7px 14px; border-radius: 9px; font-size: 0.82rem; font-weight: 700; text-decoration: none; transition: all 0.2s; {% if current_status == 'SENT' %}background: linear-gradient(135deg, #0074f0 0%, #0058c4 100%); color: #ffffff; box-shadow: 0 3px 10px rgba(0,111,230,0.28);{% else %}background: #f1f5f9; color: #475569;{% endif %}">
                 Sent ({{ sent_count }})
             </a>
             <a href="?status=REPLIED{% if current_channel %}&channel={{ current_channel }}{% endif %}"
-                style="padding: 6px 14px; border-radius: 6px; font-size: 0.82rem; font-weight: 700; text-decoration: none; transition: all 0.2s; {% if current_status == 'REPLIED' %}background: #10b981; color: #ffffff;{% else %}background: #f1f5f9; color: #475569;{% endif %}">
+                style="padding: 7px 14px; border-radius: 9px; font-size: 0.82rem; font-weight: 700; text-decoration: none; transition: all 0.2s; {% if current_status == 'REPLIED' %}background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff; box-shadow: 0 3px 10px rgba(5,150,105,0.28);{% else %}background: #f1f5f9; color: #475569;{% endif %}">
                 Replied ({{ replied_count }})
             </a>
             <a href="?status=REJECTED{% if current_channel %}&channel={{ current_channel }}{% endif %}"
-                style="padding: 6px 14px; border-radius: 6px; font-size: 0.82rem; font-weight: 700; text-decoration: none; transition: all 0.2s; {% if current_status == 'REJECTED' %}background: #64748b; color: #ffffff;{% else %}background: #f1f5f9; color: #475569;{% endif %}">
+                style="padding: 7px 14px; border-radius: 9px; font-size: 0.82rem; font-weight: 700; text-decoration: none; transition: all 0.2s; {% if current_status == 'REJECTED' %}background: #475569; color: #ffffff;{% else %}background: #f1f5f9; color: #475569;{% endif %}">
                 Rejected ({{ rejected_count }})
             </a>
             <a href="?status=ALL{% if current_channel %}&channel={{ current_channel }}{% endif %}"
-                style="padding: 6px 14px; border-radius: 6px; font-size: 0.82rem; font-weight: 700; text-decoration: none; transition: all 0.2s; {% if current_status == 'ALL' %}background: #091e42; color: #ffffff;{% else %}background: #f1f5f9; color: #475569;{% endif %}">
+                style="padding: 7px 14px; border-radius: 9px; font-size: 0.82rem; font-weight: 700; text-decoration: none; transition: all 0.2s; {% if current_status == 'ALL' %}background: #091e42; color: #ffffff;{% else %}background: #f1f5f9; color: #475569;{% endif %}">
                 All
             </a>
         </div>
@@ -124,18 +110,16 @@
         <form method="get" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
             <input type="hidden" name="status" value="{{ current_status }}">
 
-            <select name="channel" onchange="this.form.submit()"
-                style="padding: 7px 12px; border: 1.5px solid #cbd5e1; border-radius: 6px; font-size: 0.82rem; color: #091e42; background: #ffffff;">
+            <select name="channel" onchange="this.form.submit()" class="gos-select" style="width: auto; padding: 8px 12px; font-size: 0.82rem;">
                 <option value="">All Channels</option>
                 <option value="EMAIL" {% if current_channel == 'EMAIL' %}selected{% endif %}>Email Only</option>
                 <option value="LINKEDIN" {% if current_channel == 'LINKEDIN' %}selected{% endif %}>LinkedIn Only</option>
             </select>
 
-            <div style="position: relative; flex: 1 1 200px; max-width: 100%; min-width: 0;">
-                <input type="text" name="q" value="{{ search_query }}" placeholder="Search company, contact..."
-                    style="width: 100%; padding: 7px 10px 7px 30px; border: 1.5px solid #cbd5e1; border-radius: 6px; font-size: 0.82rem; color: #091e42; box-sizing: border-box;">
+            <div style="position: relative; flex: 1 1 210px; max-width: 100%; min-width: 0;">
+                <input type="text" name="q" value="{{ search_query }}" placeholder="Search company, contact..." class="gos-input" style="padding: 8px 10px 8px 32px; font-size: 0.82rem;">
                 <i data-feather="search"
-                    style="position: absolute; left: 8px; top: 9px; width: 14px; height: 14px; color: #94a3b8;"></i>
+                    style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: #94a3b8;"></i>
             </div>
 
             <button type="submit" class="gos-btn-secondary"
@@ -149,6 +133,22 @@
 </div>
 
 <!-- Outreach Messages List -->
+{% if replied_count > 0 and current_status != 'REPLIED' %}
+<div style="background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%); border: 1.5px solid #6ee7b7; border-radius: 12px; padding: 12px 18px; margin-bottom: 18px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;">
+    <div style="display: flex; align-items: center; gap: 10px;">
+        <span style="width: 30px; height: 30px; border-radius: 8px; background: #059669; color: #ffffff; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;">
+            <i data-feather="message-circle" style="width: 15px; height: 15px;"></i>
+        </span>
+        <div style="font-size: 0.85rem; color: #065f46;">
+            <strong>{{ replied_count }} Employer Reply / Shortlist Request(s)</strong> logged and ready for follow-up.
+        </div>
+    </div>
+    <a href="?status=REPLIED{% if current_channel %}&channel={{ current_channel }}{% endif %}" class="gos-btn-primary" style="background: #059669; padding: 7px 14px; font-size: 0.78rem; text-decoration: none;">
+        View Replied ({{ replied_count }}) &rarr;
+    </a>
+</div>
+{% endif %}
+
 <div class="gos-card">
     <div class="gos-card-header" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
         <h2 class="gos-card-title">
@@ -170,23 +170,22 @@
     </div>
 
     {% if outreaches %}
-    <div style="width: 100%; overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 10px;">
-        <table style="width: 100%; min-width: 780px; border-collapse: collapse; text-align: left; background: #ffffff;">
+    <div class="gos-table-shell">
+        <table class="gos-table" style="min-width: 820px;">
             <thead>
-                <tr style="background: #f8fafc; border-bottom: 1.5px solid #e2e8f0;">
-                    <th style="padding: 11px 14px; font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px;">Employer</th>
-                    <th style="padding: 11px 14px; font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px;">Recipient &amp; Sender</th>
-                    <th style="padding: 11px 14px; font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px;">Channel &amp; Step</th>
-                    <th style="padding: 11px 14px; font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px;">Subject &amp; Preview</th>
-                    <th style="padding: 11px 14px; font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px;">Status</th>
-                    <th style="padding: 11px 14px; font-size: 0.74rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px; text-align: right;">Action</th>
+                <tr>
+                    <th>Employer</th>
+                    <th>Recipient &amp; Sender</th>
+                    <th>Channel &amp; Step</th>
+                    <th>Subject &amp; Preview</th>
+                    <th>Status</th>
+                    <th style="text-align: right;">Action</th>
                 </tr>
             </thead>
             <tbody>
                 {% for msg in outreaches %}
                 <tr class="outreach-table-row" data-href="{% url 'growth_os:outreach_detail' msg.id %}" onclick="openOutreachDetailRow(event, this.dataset.href)"
-                    style="border-bottom: 1px solid #f1f5f9; cursor: pointer; transition: background 0.14s ease;"
-                    onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='#ffffff'">
+                    style="cursor: pointer;">
                     <td style="padding: 12px 14px; vertical-align: middle;">
                         <a href="{% url 'growth_os:outreach_detail' msg.id %}" style="font-size: 0.9rem; font-weight: 800; color: #091e42; text-decoration: none; display: block;">{{ msg.lead.company_name }}</a>
                         <span style="display: inline-block; margin-top: 3px; font-size: 0.7rem; padding: 2px 7px; border-radius: 9999px; background: #f1f5f9; color: #475569; font-weight: 600;">{{ msg.lead.get_industry_vertical_display }}</span>
@@ -225,7 +224,13 @@
 
                     <td style="padding: 12px 14px; vertical-align: middle; max-width: 310px;">
                         <div style="font-size: 0.84rem; font-weight: 700; color: #091e42; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ msg.subject|default:"(No Subject)" }}</div>
+                        {% if msg.reply_notes %}
+                        <div style="font-size: 0.75rem; color: #047857; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;">
+                            Reply: {{ msg.reply_notes|truncatechars:85 }}
+                        </div>
+                        {% else %}
                         <div style="font-size: 0.75rem; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;">{{ msg.body_text|truncatechars:85 }}</div>
+                        {% endif %}
                     </td>
 
                     <td style="padding: 12px 14px; vertical-align: middle; white-space: nowrap;">
@@ -235,6 +240,9 @@
                         <span style="font-size: 0.72rem; padding: 3px 9px; border-radius: 9999px; background: #eff6ff; color: #2563eb; font-weight: 800;">Sent ({{ msg.sent_at|date:"M d" }})</span>
                         {% elif msg.status == 'REPLIED' %}
                         <span style="font-size: 0.72rem; padding: 3px 9px; border-radius: 9999px; background: #ecfdf5; color: #059669; font-weight: 800;">Replied</span>
+                        {% if msg.reply_classification %}
+                        <div style="font-size: 0.68rem; color: #047857; font-weight: 700; margin-top: 3px;">{{ msg.get_reply_classification_display }}</div>
+                        {% endif %}
                         {% else %}
                         <span style="font-size: 0.72rem; padding: 3px 9px; border-radius: 9999px; background: #fef2f2; color: #dc2626; font-weight: 800;">Rejected</span>
                         {% endif %}

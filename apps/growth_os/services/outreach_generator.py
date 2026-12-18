@@ -28,12 +28,15 @@ def get_sector_tag(vertical: str) -> str:
 
 def format_candidate_highlights(matches) -> str:
     """Formats bullet points of pre-matched candidate qualifications using First Name + Last Initial."""
+    from apps.growth_os.services.matcher import clean_matched_skills
+
     bullets = []
     for tm in matches:
         cand = tm.candidate
         name_alias = tm.public_display_name
         headline = cand.headline or "Vetted Specialist"
-        skills = ", ".join(tm.matched_skills[:4]) if tm.matched_skills else "Core domain competencies"
+        cleaned_skills = clean_matched_skills(tm.matched_skills)
+        skills = ", ".join(cleaned_skills[:4]) if cleaned_skills else "Core domain competencies"
         exp = f"{cand.years_of_experience} yrs exp" if cand.years_of_experience else "Verified experienced"
         avail = cand.get_availability_status_display()
         role_note = f" | Matched for {tm.vacancy.job_title}" if tm.vacancy else ""
@@ -467,8 +470,12 @@ def generate_outreach_pitch(
     default_sender = (cfg.default_sender_email or 'support@kodafriq.com').strip()
     resolved_sender_email = (sender_email or '').strip() or default_sender
 
-    # Active vacancies (most persistent/urgent first)
-    vacancies = list(lead.vacancies.filter(is_active=True).order_by('-is_persistent', '-days_open', '-created_at'))
+    # Active vacancies (filter out historical non-job blog/marketing strings)
+    from apps.growth_os.services.scraper import is_valid_job_title
+    from apps.growth_os.services.matcher import get_public_shortlist_matches, PUBLIC_SHORTLIST_LIMIT
+
+    raw_vacancies = list(lead.vacancies.filter(is_active=True).order_by('-is_persistent', '-days_open', '-created_at'))
+    vacancies = [v for v in raw_vacancies if is_valid_job_title(v.job_title)]
     primary_vacancy = vacancies[0] if vacancies else None
     if len(vacancies) > 1:
         role_title = f"{vacancies[0].job_title} / {vacancies[1].job_title}"
@@ -478,13 +485,8 @@ def generate_outreach_pitch(
         role_title = f"{lead.get_industry_vertical_display()} roles"
     days_open = primary_vacancy.days_open if primary_vacancy else 15
 
-    # Retrieve genuinely matched, available candidates
-    matches = list(
-        lead.talent_matches.select_related('candidate', 'candidate__user', 'vacancy')
-        .filter(candidate__user__is_active=True)
-        .exclude(candidate__availability_status='NOT_LOOKING')
-        .order_by('-is_shortlisted', '-match_score')[:3]
-    )
+    # Retrieve the exact same shortlisted/top vetted candidates shown on the Public Shortlist URL
+    matches, _is_curated = get_public_shortlist_matches(lead, limit=PUBLIC_SHORTLIST_LIMIT)
 
     shortlist_url = f"{base_url.rstrip('/')}/growth-os/shortlist/{lead.id}/"
 

@@ -5,170 +5,353 @@
 
 {% block extra_css %}
 <style>
-/* GrowthOS Base Layout & Theme */
-.gos-container {
-    padding: 0;
-    max-width: 1400px;
-    margin: 0 auto;
-    font-family: 'Plus Jakarta Sans', sans-serif;
+/* ==========================================================================
+   GrowthOS Enterprise UI Design System (Modernized)
+   ========================================================================== */
+:root {
+    --gos-navy-deep: #06142e;
+    --gos-navy: #091e42;
+    --gos-blue: #006fe6;
+    --gos-blue-soft: #eff6ff;
+    --gos-cyan: #00b4d8;
+    --gos-emerald: #059669;
+    --gos-amber: #d97706;
+    --gos-red: #dc2626;
+    --gos-purple: #7c3aed;
+    --gos-surface: #ffffff;
+    --gos-surface-alt: #f8fafc;
+    --gos-border: rgba(203, 213, 225, 0.72);
+    --gos-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px -2px rgba(9, 30, 66, 0.05);
+    --gos-shadow-md: 0 2px 6px rgba(15, 23, 42, 0.04), 0 12px 28px -6px rgba(9, 30, 66, 0.08);
+    --gos-shadow-hover: 0 6px 14px rgba(15, 23, 42, 0.06), 0 18px 34px -8px rgba(0, 111, 230, 0.14);
 }
 
-/* Sub-Header Banner */
+.gos-container {
+    padding: 0;
+    width: 100%;
+    max-width: 1440px;
+    margin: 0 auto;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    box-sizing: border-box;
+    overflow-x: clip;
+    color: #0f172a;
+}
+
+/* Executive Command Header Banner */
 .gos-header-banner {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 14px;
-    padding: 20px 24px;
+    position: relative;
+    background: linear-gradient(135deg, #06142e 0%, #091e42 54%, #0d2b60 100%);
+    border: 1px solid rgba(56, 189, 248, 0.2);
+    border-radius: 18px;
+    padding: 22px 24px 18px 24px;
     margin-bottom: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-width: 0;
+    box-sizing: border-box;
+    box-shadow: 0 14px 34px -10px rgba(6, 20, 46, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    overflow: hidden;
+}
+
+.gos-header-banner::before {
+    content: "";
+    position: absolute;
+    top: -60px;
+    right: -40px;
+    width: 280px;
+    height: 280px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(0, 180, 216, 0.18) 0%, rgba(0, 111, 230, 0) 70%);
+    pointer-events: none;
+}
+
+.gos-header-top-row {
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-wrap: wrap;
     gap: 16px;
-    box-shadow: 0 2px 8px rgba(9, 30, 66, 0.03);
+    flex-wrap: wrap;
 }
 
 .gos-title-group {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 15px;
+    min-width: 0;
+    flex: 1 1 320px;
 }
 
 .gos-title-icon {
-    width: 44px;
-    height: 44px;
-    border-radius: 10px;
-    background: linear-gradient(135deg, #091e42 0%, #006fe6 100%);
+    width: 48px;
+    height: 48px;
+    border-radius: 13px;
+    background: linear-gradient(135deg, #0ea5e9 0%, #006fe6 100%);
     color: #ffffff;
     display: flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+    box-shadow: 0 8px 18px rgba(0, 111, 230, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.gos-title-text {
+    min-width: 0;
+    flex: 1;
 }
 
 .gos-title-text h1 {
-    font-size: 1.35rem;
+    font-size: 1.42rem;
     font-weight: 800;
-    color: #091e42;
+    color: #ffffff;
     margin: 0;
     line-height: 1.2;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
+    word-break: break-word;
 }
 
 .gos-title-text p {
     font-size: 0.82rem;
-    color: #64748b;
-    margin: 4px 0 0 0;
+    color: #cbd5e1;
+    margin: 5px 0 0 0;
+    line-height: 1.4;
+}
+
+.gos-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
 }
 
 .gos-badge-pill {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    font-size: 0.72rem;
+    gap: 6px;
+    font-size: 0.7rem;
     font-weight: 700;
-    padding: 3px 9px;
+    padding: 4px 10px;
     border-radius: 9999px;
     text-transform: uppercase;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.06em;
 }
 
 .gos-badge-beta {
-    background: rgba(0, 111, 230, 0.1);
-    color: #006fe6;
-    border: 1px solid rgba(0, 111, 230, 0.2);
+    background: rgba(16, 185, 129, 0.16);
+    color: #6ee7b7;
+    border: 1px solid rgba(52, 211, 153, 0.32);
 }
 
-/* Tab Navigation */
+/* Horizontal Sliding Tab Carousel */
+.gos-tabs-bar {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 13px;
+    padding: 5px 6px;
+    box-sizing: border-box;
+    backdrop-filter: blur(8px);
+}
+
+.gos-tabs-bar.gos-tabs-bar-compact {
+    background: #ffffff;
+    border: 1px solid var(--gos-border);
+    box-shadow: var(--gos-shadow-sm);
+    margin-bottom: 16px;
+    padding: 6px 8px;
+}
+
 .gos-tabs-nav {
     display: flex;
     align-items: center;
-    gap: 8px;
-    background: #f1f5f9;
-    padding: 4px;
-    border-radius: 10px;
+    gap: 5px;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    flex-wrap: nowrap;
+    scroll-behavior: smooth;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
+    padding: 1px 2px;
+}
+
+.gos-tabs-nav::-webkit-scrollbar {
+    height: 4px;
+}
+
+.gos-tabs-nav::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.gos-tabs-nav::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.45);
+    border-radius: 9999px;
 }
 
 .gos-tab-link {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    padding: 8px 16px;
-    font-size: 0.85rem;
+    gap: 7px;
+    padding: 8px 14px;
+    font-size: 0.83rem;
     font-weight: 600;
-    color: #64748b;
+    color: rgba(241, 245, 249, 0.86);
     text-decoration: none;
-    border-radius: 8px;
-    transition: all 0.2s ease;
+    border-radius: 9px;
+    transition: all 0.18s ease;
+    white-space: nowrap;
+    flex: 0 0 auto;
 }
 
 .gos-tab-link:hover {
-    color: #091e42;
-    background: rgba(255, 255, 255, 0.6);
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.12);
 }
 
 .gos-tab-link.active {
-    color: #006fe6;
+    color: #091e42;
     background: #ffffff;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    font-weight: 700;
+    box-shadow: 0 4px 12px rgba(2, 14, 38, 0.22);
 }
 
+.gos-tabs-bar-compact .gos-tab-link {
+    color: #475569;
+}
+
+.gos-tabs-bar-compact .gos-tab-link:hover {
+    color: #091e42;
+    background: #f1f5f9;
+}
+
+.gos-tabs-bar-compact .gos-tab-link.active {
+    color: #ffffff;
+    background: linear-gradient(135deg, #006fe6 0%, #0284c7 100%);
+    box-shadow: 0 4px 12px rgba(0, 111, 230, 0.28);
+}
+
+.gos-tab-scroll-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: all 0.16s ease;
+}
+
+.gos-tab-scroll-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.24);
+    border-color: rgba(56, 189, 248, 0.55);
+}
+
+.gos-tab-scroll-btn:disabled {
+    opacity: 0.3;
+    cursor: default;
+}
+
+.gos-tabs-bar-compact .gos-tab-scroll-btn {
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    color: #334155;
+}
+
+.gos-tabs-bar-compact .gos-tab-scroll-btn:hover:not(:disabled) {
+    background: #eff6ff;
+    border-color: #006fe6;
+    color: #006fe6;
+}
+
+/* Primary & Secondary Buttons */
 .gos-btn-primary {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    background: #006fe6;
+    justify-content: center;
+    gap: 7px;
+    background: linear-gradient(135deg, #0074f0 0%, #0058c4 100%);
     color: #ffffff !important;
-    font-size: 0.85rem;
-    font-weight: 600;
-    padding: 9px 18px;
-    border-radius: 8px;
+    font-size: 0.84rem;
+    font-weight: 700;
+    padding: 9px 17px;
+    border-radius: 10px;
     text-decoration: none;
-    border: none;
+    border: 1px solid rgba(255, 255, 255, 0.14);
     cursor: pointer;
-    transition: background 0.2s, transform 0.1s;
+    box-shadow: 0 2px 6px rgba(0, 111, 230, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    transition: transform 0.15s ease, box-shadow 0.18s ease, filter 0.15s ease;
+    white-space: nowrap;
 }
 
 .gos-btn-primary:hover {
-    background: #0056b3;
     transform: translateY(-1px);
+    box-shadow: 0 6px 16px rgba(0, 111, 230, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    filter: brightness(1.04);
 }
 
 .gos-btn-secondary {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    justify-content: center;
+    gap: 7px;
     background: #ffffff;
-    color: #091e42 !important;
-    font-size: 0.85rem;
+    color: #0f172a !important;
+    font-size: 0.83rem;
     font-weight: 600;
-    padding: 8px 16px;
-    border-radius: 8px;
+    padding: 8px 15px;
+    border-radius: 10px;
     text-decoration: none;
-    border: 1.5px solid #cbd5e1;
+    border: 1px solid #cbd5e1;
     cursor: pointer;
-    transition: all 0.2s;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    transition: all 0.15s ease;
+    white-space: nowrap;
 }
 
 .gos-btn-secondary:hover {
     background: #f8fafc;
     border-color: #94a3b8;
+    box-shadow: 0 3px 8px rgba(15, 23, 42, 0.07);
 }
 
-/* Badges for Tiers & Statuses */
+.gos-btn-header-add {
+    background: linear-gradient(135deg, #00b4d8 0%, #006fe6 100%);
+    color: #ffffff !important;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    box-shadow: 0 6px 18px rgba(0, 180, 216, 0.32);
+}
+
+/* Badges for Tiers & Scores */
 .tier-badge {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    font-size: 0.75rem;
+    gap: 5px;
+    font-size: 0.74rem;
     font-weight: 700;
-    padding: 3px 10px;
+    padding: 4px 10px;
     border-radius: 9999px;
+    letter-spacing: 0.01em;
 }
-.tier-badge-1 { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; }
-.tier-badge-2 { background: #fffbeb; color: #d97706; border: 1px solid #fde68a; }
-.tier-badge-3 { background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; }
-.tier-badge-4 { background: #f8fafc; color: #64748b; border: 1px solid #e2e8f0; }
+.tier-badge-1 { background: linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%); color: #b91c1c; border: 1px solid #fca5a5; }
+.tier-badge-2 { background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); color: #b45309; border: 1px solid #fcd34d; }
+.tier-badge-3 { background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%); color: #1d4ed8; border: 1px solid #93c5fd; }
+.tier-badge-4 { background: #f8fafc; color: #64748b; border: 1px solid #cbd5e1; }
 
 .score-meter {
     display: inline-flex;
@@ -179,90 +362,172 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 38px;
-    padding: 2px 8px;
-    border-radius: 6px;
+    min-width: 40px;
+    padding: 3px 9px;
+    border-radius: 7px;
     font-weight: 800;
     font-size: 0.82rem;
+    font-variant-numeric: tabular-nums;
 }
-.score-high { background: #dcfce7; color: #15803d; }
-.score-mid  { background: #fef9c3; color: #854d0e; }
-.score-low  { background: #f1f5f9; color: #64748b; }
+.score-high { background: #dcfce7; color: #15803d; border: 1px solid #86efac; }
+.score-mid  { background: #fef9c3; color: #854d0e; border: 1px solid #fde047; }
+.score-low  { background: #f1f5f9; color: #64748b; border: 1px solid #e2e8f0; }
 
-/* Global Card Styling */
+/* Elevated Card Surfaces across GrowthOS */
 .gos-card {
     background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 14px;
-    padding: 22px;
-    box-shadow: 0 2px 8px rgba(9, 30, 66, 0.03);
+    border: 1px solid var(--gos-border);
+    border-radius: 16px;
+    padding: 22px 24px;
+    box-shadow: var(--gos-shadow-md);
     margin-bottom: 24px;
     min-width: 0;
     box-sizing: border-box;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .gos-card-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
     margin-bottom: 18px;
     padding-bottom: 14px;
     border-bottom: 1px solid #f1f5f9;
 }
 
 .gos-card-title {
-    font-size: 1.05rem;
-    font-weight: 700;
+    font-size: 1.06rem;
+    font-weight: 800;
     color: #091e42;
     margin: 0;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 9px;
+    letter-spacing: -0.01em;
 }
 
-/* Global Overflow & Executive Responsive Grid System */
-.gos-container {
-    width: 100%;
-    max-width: 100%;
-    box-sizing: border-box;
-    overflow-x: clip;
-}
-
-.gos-header-banner {
-    flex-wrap: wrap;
+/* Premium KPI Cards */
+.gos-container .kf-contracts-stats {
     gap: 16px;
+    margin-bottom: 24px;
+}
+
+.gos-container .kf-stat-card,
+.gos-kpi-card,
+.gos-metrics-grid .metric-card {
+    position: relative;
+    background: linear-gradient(180deg, #ffffff 0%, #fcfdff 100%);
+    border: 1px solid var(--gos-border);
+    border-radius: 16px;
+    padding: 20px 22px;
+    box-shadow: var(--gos-shadow-sm);
     min-width: 0;
     box-sizing: border-box;
+    overflow: hidden;
+    transition: transform 0.2s ease, box-shadow 0.22s ease, border-color 0.2s ease;
 }
 
-.gos-title-group {
-    min-width: 0;
-    flex: 1 1 280px;
+.gos-container .kf-stat-card:hover,
+.gos-kpi-card:hover,
+.gos-metrics-grid .metric-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--gos-shadow-hover);
+    border-color: rgba(0, 111, 230, 0.3);
 }
 
-.gos-title-text {
-    min-width: 0;
-    flex: 1;
+.gos-kpi-card::before,
+.gos-metrics-grid .metric-card::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, #006fe6 0%, #00b4d8 100%);
+    opacity: 0.92;
 }
 
-.gos-title-text h1 {
-    word-break: break-word;
+.gos-kpi-card[data-accent="amber"]::before {
+    background: linear-gradient(90deg, #f59e0b 0%, #fbbf24 100%);
+}
+.gos-kpi-card[data-accent="emerald"]::before {
+    background: linear-gradient(90deg, #059669 0%, #34d399 100%);
+}
+.gos-kpi-card[data-accent="red"]::before {
+    background: linear-gradient(90deg, #dc2626 0%, #f87171 100%);
+}
+.gos-kpi-card[data-accent="purple"]::before {
+    background: linear-gradient(90deg, #7c3aed 0%, #a78bfa 100%);
+}
+.gos-kpi-card[data-accent="slate"]::before {
+    background: linear-gradient(90deg, #475569 0%, #94a3b8 100%);
 }
 
-.gos-tabs-nav {
-    max-width: 100%;
-    box-sizing: border-box;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
+.gos-kpi-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
 }
 
-.gos-tabs-nav::-webkit-scrollbar {
-    display: none;
+.gos-kpi-eyebrow {
+    font-size: 0.74rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #64748b;
 }
 
-.gos-tab-link {
-    white-space: nowrap;
+.gos-kpi-val {
+    font-size: 1.95rem;
+    font-weight: 800;
+    color: #091e42;
+    line-height: 1.1;
+    margin-top: 8px;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.025em;
+}
+
+.gos-kpi-icon-well {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     flex-shrink: 0;
+    border: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.gos-kpi-foot {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid #f1f5f9;
+    font-size: 0.77rem;
+    font-weight: 600;
+    color: #64748b;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+/* Harmonized Polish for Sub-Dashboards (Pipeline, Discovery, Intent, Sourcing) */
+.gos-container .hi-card,
+.gos-container .ls-card,
+.gos-container .crm-kpi-card {
+    border-radius: 15px !important;
+    border-color: var(--gos-border) !important;
+    box-shadow: var(--gos-shadow-sm) !important;
+    transition: transform 0.18s ease, box-shadow 0.2s ease, border-color 0.18s ease !important;
+}
+
+.gos-container .crm-kpi-card:hover,
+.gos-container .hi-card:hover,
+.gos-container .ls-card:hover {
+    box-shadow: var(--gos-shadow-md) !important;
 }
 
 .gos-metrics-grid {
@@ -271,38 +536,113 @@
     gap: 16px;
 }
 
-.gos-metrics-grid .metric-card {
-    background: #ffffff;
-    border: 1px solid #e2e8f0;
-    border-radius: 12px;
-    padding: 18px 20px;
-    box-shadow: 0 2px 6px rgba(9, 30, 66, 0.03);
-    min-width: 0;
-    box-sizing: border-box;
-}
-
 .gos-metrics-grid .metric-title {
     font-size: 0.74rem;
-    font-weight: 700;
+    font-weight: 800;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.05em;
     color: #64748b;
     margin-bottom: 6px;
 }
 
 .gos-metrics-grid .metric-value {
-    font-size: 1.65rem;
+    font-size: 1.75rem;
     font-weight: 800;
     color: #091e42;
     line-height: 1.15;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
 }
 
 .gos-metrics-grid .metric-sub {
     font-size: 0.76rem;
     color: #64748b;
     margin-top: 6px;
+    font-weight: 600;
 }
 
+/* Polished Table System */
+.gos-table-shell {
+    width: 100%;
+    overflow-x: auto;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    background: #ffffff;
+}
+
+.gos-table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+    font-size: 0.85rem;
+}
+
+.gos-table thead tr {
+    background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+    border-bottom: 1.5px solid #e2e8f0;
+}
+
+.gos-table thead th {
+    padding: 13px 16px;
+    font-size: 0.72rem;
+    font-weight: 800;
+    color: #475569;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    white-space: nowrap;
+}
+
+.gos-table tbody tr {
+    border-bottom: 1px solid #f1f5f9;
+    transition: background-color 0.14s ease;
+}
+
+.gos-table tbody tr:last-child {
+    border-bottom: none;
+}
+
+.gos-table tbody tr:hover {
+    background: #f8fbff;
+}
+
+.gos-table tbody td {
+    padding: 14px 16px;
+    vertical-align: middle;
+}
+
+/* Modern Inputs & Selects */
+.gos-input,
+.gos-select {
+    width: 100%;
+    padding: 9px 13px;
+    border: 1.5px solid #cbd5e1;
+    border-radius: 10px;
+    font-size: 0.86rem;
+    color: #091e42;
+    background: #ffffff;
+    box-sizing: border-box;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    font-family: inherit;
+}
+
+.gos-input:focus,
+.gos-select:focus {
+    border-color: #006fe6;
+    box-shadow: 0 0 0 3px rgba(0, 111, 230, 0.14);
+}
+
+.gos-field-label {
+    display: block;
+    font-size: 0.73rem;
+    font-weight: 800;
+    color: #475569;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 6px;
+}
+
+/* Grid Systems (Preserved & Polished) */
 .gos-grid-2 {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -372,6 +712,8 @@
     max-height: 90vh;
     overflow-y: auto;
     box-sizing: border-box;
+    border-radius: 18px !important;
+    box-shadow: 0 25px 50px -12px rgba(9, 30, 66, 0.28) !important;
 }
 
 @media (max-width: 1100px) {
@@ -395,11 +737,6 @@
     .gos-grid-4 {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-    .gos-tabs-nav {
-        overflow-x: auto;
-        flex-wrap: nowrap;
-        padding-bottom: 4px;
-    }
 }
 
 @media (max-width: 768px) {
@@ -415,26 +752,18 @@
         width: 40px;
         height: 40px;
         border-radius: 10px;
-        flex-shrink: 0;
     }
     .gos-title-text h1 {
-        font-size: 1.25rem;
+        font-size: 1.22rem;
         line-height: 1.25;
     }
     .gos-title-text p {
-        font-size: 0.82rem;
+        font-size: 0.78rem;
     }
     .gos-card {
         padding: 16px 14px;
-        border-radius: 12px;
+        border-radius: 14px;
         margin-bottom: 16px;
-    }
-    .gos-card-header {
-        flex-wrap: wrap;
-        gap: 10px;
-        align-items: flex-start;
-        margin-bottom: 14px;
-        padding-bottom: 12px;
     }
     .gos-filter-grid-6,
     .gos-opp-grid,
@@ -457,13 +786,11 @@
     .gos-header-banner {
         padding: 16px 14px;
     }
-    .gos-header-banner > div:nth-child(2) {
+    .gos-header-actions {
         width: 100%;
     }
-    .gos-header-banner > div:nth-child(2) > a,
-    .gos-header-banner > div:nth-child(2) > button {
+    .gos-header-actions > a {
         flex: 1 1 auto;
-        justify-content: center;
     }
     .gos-filter-grid-6,
     .gos-opp-grid,
@@ -489,71 +816,85 @@
 {% block dashboard_content %}
 <div class="gos-container">
     {% block growth_os_header %}
-    <!-- GrowthOS Top Navigation Header -->
+    <!-- GrowthOS Executive Command Header & Horizontal Tab Scroller -->
     <div class="gos-header-banner">
-        <div class="gos-title-group">
-            <div class="gos-title-icon">
-                <i data-feather="target" style="width: 22px; height: 22px;"></i>
-            </div>
-            <div class="gos-title-text">
-                <div style="display: flex; align-items: center; gap: 8px;">
-                    <h1>GrowthOS Acquisition Engine</h1>
-                    <span class="gos-badge-pill gos-badge-beta" style="background: rgba(16, 185, 129, 0.12); color: #059669; border-color: rgba(16, 185, 129, 0.25);">Phase 5 Autonomous</span>
+        <div class="gos-header-top-row">
+            <div class="gos-title-group">
+                <div class="gos-title-icon">
+                    <i data-feather="target" style="width: 22px; height: 22px;"></i>
                 </div>
-                <p>Multi-Sector Sourcing &bull; Intent Engine &bull; Reverse Matching &bull; Interactive Kanban &bull; Autonomous Acquisition &bull; Executive Digest</p>
+                <div class="gos-title-text">
+                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                        <h1>GrowthOS Acquisition Engine</h1>
+                        <span class="gos-badge-pill gos-badge-beta">Phase 5 Autonomous</span>
+                    </div>
+                    <p>Multi-Sector Sourcing &bull; Intent Engine &bull; Reverse Matching &bull; Contacts Intelligence &bull; Interactive Kanban &bull; Executive Digest</p>
+                </div>
             </div>
-        </div>
 
-        <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
-            <div class="gos-tabs-nav">
-                <a href="{% url 'growth_os:dashboard' %}" class="gos-tab-link {% if request.resolver_match.view_name == 'growth_os:dashboard' %}active{% endif %}">
-                    <i data-feather="pie-chart" style="width: 15px; height: 15px;"></i>
-                    Overview
-                </a>
-                <a href="{% url 'growth_os:pipeline_kanban' %}" class="gos-tab-link {% if 'pipeline' in request.resolver_match.view_name %}active{% endif %}">
-                    <i data-feather="columns" style="width: 15px; height: 15px;"></i>
-                    Pipeline
-                </a>
-                <a href="{% url 'growth_os:lead_list' %}" class="gos-tab-link {% if request.resolver_match.view_name == 'growth_os:lead_list' %}active{% endif %}">
-                    <i data-feather="users" style="width: 15px; height: 15px;"></i>
-                    Directory
-                </a>
-                <a href="{% url 'growth_os:discovery_hub' %}" class="gos-tab-link {% if request.resolver_match.view_name == 'growth_os:discovery_hub' %}active{% endif %}">
+            <div class="gos-header-actions">
+                <a href="{% url 'growth_os:discovery_hub' %}" class="gos-btn-secondary" style="background: rgba(255,255,255,0.1); border-color: rgba(255,255,255,0.22); color: #ffffff !important;">
                     <i data-feather="compass" style="width: 15px; height: 15px;"></i>
-                    Discovery
+                    Run Discovery
                 </a>
-                <a href="{% url 'growth_os:hiring_intent' %}" class="gos-tab-link {% if 'intent' in request.resolver_match.view_name or 'signals' in request.resolver_match.view_name %}active{% endif %}">
-                    <i data-feather="activity" style="width: 15px; height: 15px;"></i>
-                    Hiring Signals
-                </a>
-                <a href="{% url 'growth_os:lead_sourcing' %}" class="gos-tab-link {% if 'sourcing' in request.resolver_match.view_name %}active{% endif %}">
-                    <i data-feather="navigation" style="width: 15px; height: 15px;"></i>
-                    Lead Sourcing
-                </a>
-                <a href="{% url 'growth_os:outreach_queue' %}" class="gos-tab-link {% if 'outreach' in request.resolver_match.view_name %}active{% endif %}">
-                    <i data-feather="send" style="width: 15px; height: 15px;"></i>
-                    Outreach
-                </a>
-                <a href="{% url 'growth_os:reports_digest' %}" class="gos-tab-link {% if 'reports' in request.resolver_match.view_name %}active{% endif %}">
-                    <i data-feather="bar-chart-2" style="width: 15px; height: 15px;"></i>
-                    Reports
-                </a>
-                <a href="{% url 'growth_os:automation_dashboard' %}" class="gos-tab-link {% if 'automation' in request.resolver_match.view_name %}active{% endif %}">
-                    <i data-feather="cpu" style="width: 15px; height: 15px;"></i>
-                    Automation
+                <a href="{% url 'growth_os:lead_create' %}" class="gos-btn-primary gos-btn-header-add">
+                    <i data-feather="plus" style="width: 16px; height: 16px;"></i>
+                    Add Lead
                 </a>
             </div>
-
-            <a href="{% url 'growth_os:lead_create' %}" class="gos-btn-primary">
-                <i data-feather="plus" style="width: 16px; height: 16px;"></i>
-                Add Lead
-            </a>
         </div>
+
+        {% include 'growth_os/partials/_growth_os_nav.html' %}
     </div>
     {% endblock %}
 
     <!-- Child View Content -->
     {% block growth_os_content %}{% endblock %}
 </div>
-{% endblock %}
 
+<script>
+function scrollGrowthOSTabs(btnEl, delta) {
+    var wrapper = btnEl ? btnEl.closest('[data-gos-tabs-wrapper]') : document.querySelector('[data-gos-tabs-wrapper]');
+    if (!wrapper) return;
+    var nav = wrapper.querySelector('.gos-tabs-nav');
+    if (!nav) return;
+    nav.scrollBy({ left: delta, behavior: 'smooth' });
+}
+
+function updateGrowthOSTabScrollButtons(wrapper) {
+    if (!wrapper) return;
+    var nav = wrapper.querySelector('.gos-tabs-nav');
+    var prevBtn = wrapper.querySelector('.gos-tab-scroll-prev');
+    var nextBtn = wrapper.querySelector('.gos-tab-scroll-next');
+    if (!nav || !prevBtn || !nextBtn) return;
+    var maxScroll = Math.max(0, nav.scrollWidth - nav.clientWidth);
+    prevBtn.disabled = nav.scrollLeft <= 4;
+    nextBtn.disabled = nav.scrollLeft >= maxScroll - 4;
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('[data-gos-tabs-wrapper]').forEach(function (wrapper) {
+        var nav = wrapper.querySelector('.gos-tabs-nav');
+        if (!nav) return;
+        var activeTab = nav.querySelector('.gos-tab-link.active');
+        if (activeTab) {
+            var targetLeft = activeTab.offsetLeft - (nav.clientWidth / 2) + (activeTab.offsetWidth / 2);
+            nav.scrollLeft = Math.max(0, targetLeft);
+        }
+        updateGrowthOSTabScrollButtons(wrapper);
+        nav.addEventListener('scroll', function () {
+            updateGrowthOSTabScrollButtons(wrapper);
+        }, { passive: true });
+        nav.addEventListener('wheel', function (e) {
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && nav.scrollWidth > nav.clientWidth) {
+                nav.scrollLeft += e.deltaY;
+                e.preventDefault();
+            }
+        }, { passive: false });
+        window.addEventListener('resize', function () {
+            updateGrowthOSTabScrollButtons(wrapper);
+        });
+    });
+});
+</script>
+{% endblock %}

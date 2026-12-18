@@ -1,0 +1,714 @@
+{% extends 'growth_os/base_growth_os.html' %}
+{% load static %}
+
+{% block title %}Employer Contacts Directory | GrowthOS | Kodafriq{% endblock %}
+
+{% block extra_css %}
+{{ block.super }}
+<style>
+.contacts-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 16px;
+    margin-bottom: 24px;
+}
+
+.contacts-filter-grid {
+    display: grid;
+    grid-template-columns: 2.1fr 1.15fr 1fr 1.15fr 1fr 1fr auto;
+    gap: 12px;
+    align-items: end;
+}
+
+.contact-dm-item {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 9px 11px;
+    margin-bottom: 7px;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+.contact-dm-item:last-child {
+    margin-bottom: 0;
+}
+.contact-dm-item:hover {
+    background: #ffffff;
+    border-color: #cbd5e1;
+}
+
+.contact-copy-btn {
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+    color: #475569;
+    border-radius: 6px;
+    padding: 2px 6px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    transition: all 0.14s ease;
+}
+.contact-copy-btn:hover {
+    background: #eff6ff;
+    color: #006fe6;
+    border-color: #bfdbfe;
+}
+
+.contacts-modal-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(6, 20, 46, 0.56);
+    backdrop-filter: blur(4px);
+    z-index: 1200;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+}
+.contacts-modal-backdrop.open {
+    display: flex;
+}
+
+@media (max-width: 1220px) {
+    .contacts-filter-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+@media (max-width: 768px) {
+    .contacts-filter-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@media (max-width: 576px) {
+    .contacts-filter-grid {
+        grid-template-columns: 1fr;
+    }
+}
+</style>
+{% endblock %}
+
+{% block growth_os_content %}
+<!-- 5-Card Contacts Reachability KPIs -->
+<div class="contacts-kpi-grid">
+    <a href="{% url 'growth_os:contacts_directory' %}" style="text-decoration: none; color: inherit;">
+        <div class="gos-kpi-card" data-accent="blue">
+            <div class="gos-kpi-top">
+                <div>
+                    <div class="gos-kpi-eyebrow">Directory Employers</div>
+                    <div class="gos-kpi-val">{{ total_employers_count }}</div>
+                </div>
+                <div class="gos-kpi-icon-well" style="background: #eff6ff; color: #006fe6;">
+                    <i data-feather="building" style="width: 20px; height: 20px;"></i>
+                </div>
+            </div>
+            <div class="gos-kpi-foot">
+                <span>All accounts in GrowthOS</span>
+                <span style="color: #006fe6;">View all &rarr;</span>
+            </div>
+        </div>
+    </a>
+
+    <a href="?reachability=email" style="text-decoration: none; color: inherit;">
+        <div class="gos-kpi-card" data-accent="emerald">
+            <div class="gos-kpi-top">
+                <div>
+                    <div class="gos-kpi-eyebrow">Reachable by Email</div>
+                    <div class="gos-kpi-val" style="color: #059669;">{{ with_email_count }}</div>
+                </div>
+                <div class="gos-kpi-icon-well" style="background: #ecfdf5; color: #059669;">
+                    <i data-feather="mail" style="width: 20px; height: 20px;"></i>
+                </div>
+            </div>
+            <div class="gos-kpi-foot">
+                <span>Direct or decision-maker email</span>
+                <span style="color: #059669;">Filter &rarr;</span>
+            </div>
+        </div>
+    </a>
+
+    <a href="?reachability=phone" style="text-decoration: none; color: inherit;">
+        <div class="gos-kpi-card" data-accent="purple">
+            <div class="gos-kpi-top">
+                <div>
+                    <div class="gos-kpi-eyebrow">Reachable by Phone</div>
+                    <div class="gos-kpi-val" style="color: #7c3aed;">{{ with_phone_count }}</div>
+                </div>
+                <div class="gos-kpi-icon-well" style="background: #f5f3ff; color: #7c3aed;">
+                    <i data-feather="phone" style="width: 20px; height: 20px;"></i>
+                </div>
+            </div>
+            <div class="gos-kpi-foot">
+                <span>Direct switchboard or mobile</span>
+                <span style="color: #7c3aed;">Filter &rarr;</span>
+            </div>
+        </div>
+    </a>
+
+    <a href="?reachability=verified" style="text-decoration: none; color: inherit;">
+        <div class="gos-kpi-card" data-accent="blue">
+            <div class="gos-kpi-top">
+                <div>
+                    <div class="gos-kpi-eyebrow">Verified Contacts</div>
+                    <div class="gos-kpi-val" style="color: #0284c7;">{{ verified_contacts_count }}</div>
+                </div>
+                <div class="gos-kpi-icon-well" style="background: #e0f2fe; color: #0284c7;">
+                    <i data-feather="check-circle" style="width: 20px; height: 20px;"></i>
+                </div>
+            </div>
+            <div class="gos-kpi-foot">
+                <span>Verified valid decision makers</span>
+                <span style="color: #0284c7;">Filter &rarr;</span>
+            </div>
+        </div>
+    </a>
+
+    <a href="?reachability=missing" style="text-decoration: none; color: inherit;">
+        <div class="gos-kpi-card" data-accent="amber">
+            <div class="gos-kpi-top">
+                <div>
+                    <div class="gos-kpi-eyebrow">Needs Enrichment</div>
+                    <div class="gos-kpi-val" style="color: #d97706;">{{ missing_contacts_count }}</div>
+                </div>
+                <div class="gos-kpi-icon-well" style="background: #fffbeb; color: #d97706;">
+                    <i data-feather="alert-circle" style="width: 20px; height: 20px;"></i>
+                </div>
+            </div>
+            <div class="gos-kpi-foot">
+                <span>Missing both email &amp; phone</span>
+                <span style="color: #d97706;">Enrich &rarr;</span>
+            </div>
+        </div>
+    </a>
+</div>
+
+<!-- Robust Search & Contact Reachability Filters -->
+<div class="gos-card" style="padding: 20px 22px;">
+    <form method="get" action="{% url 'growth_os:contacts_directory' %}">
+        <div class="contacts-filter-grid">
+            <div>
+                <label class="gos-field-label">Search Company, Person, Email or Phone</label>
+                <div style="position: relative;">
+                    <i data-feather="search" style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 15px; height: 15px; color: #94a3b8;"></i>
+                    <input type="text" name="q" value="{{ current_q }}" placeholder="Company, contact name, @domain, +1..." class="gos-input" style="padding-left: 36px;">
+                </div>
+            </div>
+
+            <div>
+                <label class="gos-field-label">Reachability</label>
+                <select name="reachability" class="gos-select">
+                    <option value="">All Employers</option>
+                    <option value="email" {% if current_reachability == 'email' %}selected{% endif %}>Has Email</option>
+                    <option value="phone" {% if current_reachability == 'phone' %}selected{% endif %}>Has Phone</option>
+                    <option value="both" {% if current_reachability == 'both' %}selected{% endif %}>Has Email &amp; Phone</option>
+                    <option value="verified" {% if current_reachability == 'verified' %}selected{% endif %}>Verified Contacts Only</option>
+                    <option value="missing" {% if current_reachability == 'missing' %}selected{% endif %}>Missing Contact Info</option>
+                </select>
+            </div>
+
+            <div>
+                <label class="gos-field-label">Priority Tier</label>
+                <select name="tier" class="gos-select">
+                    <option value="">All Tiers</option>
+                    <option value="1" {% if current_tier == '1' %}selected{% endif %}>Tier 1: Prime</option>
+                    <option value="2" {% if current_tier == '2' %}selected{% endif %}>Tier 2: Active</option>
+                    <option value="3" {% if current_tier == '3' %}selected{% endif %}>Tier 3: Nurture</option>
+                    <option value="4" {% if current_tier == '4' %}selected{% endif %}>Tier 4: Low</option>
+                </select>
+            </div>
+
+            <div>
+                <label class="gos-field-label">Industry Vertical</label>
+                <select name="vertical" class="gos-select">
+                    <option value="">All Verticals</option>
+                    {% for code, label in industry_choices %}
+                    <option value="{{ code }}" {% if current_vertical == code %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div>
+                <label class="gos-field-label">Country</label>
+                <select name="country" class="gos-select">
+                    <option value="">All Countries</option>
+                    {% for c_name in country_choices %}
+                    <option value="{{ c_name }}" {% if current_country == c_name %}selected{% endif %}>{{ c_name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div>
+                <label class="gos-field-label">Sort By</label>
+                <select name="sort" class="gos-select">
+                    <option value="priority" {% if current_sort == 'priority' %}selected{% endif %}>Tier 1 Priority</option>
+                    <option value="contacts_count" {% if current_sort == 'contacts_count' %}selected{% endif %}>Most Decision Makers</option>
+                    <option value="recent_scraped" {% if current_sort == 'recent_scraped' %}selected{% endif %}>Recently Scanned</option>
+                    <option value="name" {% if current_sort == 'name' %}selected{% endif %}>Company (A-Z)</option>
+                </select>
+            </div>
+
+            <div style="display: flex; gap: 8px; flex-wrap: nowrap;">
+                <button type="submit" class="gos-btn-primary" style="padding: 9px 15px;">
+                    <i data-feather="filter" style="width: 14px; height: 14px;"></i>
+                    Filter
+                </button>
+                <a href="{% url 'growth_os:contacts_directory' %}" class="gos-btn-secondary" style="padding: 9px 11px;" title="Reset all filters">
+                    <i data-feather="rotate-ccw" style="width: 14px; height: 14px;"></i>
+                </a>
+            </div>
+        </div>
+    </form>
+</div>
+
+<!-- Results Summary & CSV Export Bar -->
+<div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; flex-wrap: wrap; gap: 12px;">
+    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <span style="font-size: 0.92rem; font-weight: 800; color: #091e42;">
+            Showing <span style="color: #006fe6;">{{ total_matching_count }}</span> employer contact record{{ total_matching_count|pluralize }}
+        </span>
+        {% if current_reachability %}
+        <span class="gos-badge-pill" style="background: #eff6ff; color: #006fe6; border: 1px solid #bfdbfe;">
+            Filter: {{ current_reachability|title }}
+        </span>
+        {% endif %}
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <span style="font-size: 0.78rem; color: #64748b; font-weight: 600;">
+            Page {{ page_obj.number }} of {{ paginator.num_pages|default:1 }}
+        </span>
+        <a href="?export=csv{% if current_q %}&q={{ current_q|urlencode }}{% endif %}{% if current_reachability %}&reachability={{ current_reachability|urlencode }}{% endif %}{% if current_tier %}&tier={{ current_tier|urlencode }}{% endif %}{% if current_vertical %}&vertical={{ current_vertical|urlencode }}{% endif %}{% if current_country %}&country={{ current_country|urlencode }}{% endif %}{% if current_sort %}&sort={{ current_sort|urlencode }}{% endif %}" class="gos-btn-secondary" style="padding: 7px 14px; font-size: 0.8rem;">
+            <i data-feather="download" style="width: 14px; height: 14px; color: #059669;"></i>
+            Export Contacts CSV
+        </a>
+    </div>
+</div>
+
+<!-- Contacts Directory Table -->
+<div class="gos-card" style="padding: 0; overflow: hidden;">
+    <div class="gos-table-shell" style="border: none;">
+        <table class="gos-table" style="min-width: 1040px;">
+            <thead>
+                <tr>
+                    <th>Employer Directory Account</th>
+                    <th>Company Direct Phone &amp; Email</th>
+                    <th>Decision-Maker Contacts</th>
+                    <th>Social Profiles</th>
+                    <th style="text-align: right;">Manage</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for lead in leads %}
+                <tr>
+                    <!-- 1. Employer -->
+                    <td style="min-width: 220px; max-width: 260px;">
+                        <div style="display: flex; align-items: flex-start; gap: 10px;">
+                            <div style="width: 38px; height: 38px; border-radius: 10px; background: linear-gradient(135deg, #091e42 0%, #006fe6 100%); color: #ffffff; font-weight: 800; font-size: 0.82rem; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                                {{ lead.company_name|slice:":2"|upper }}
+                            </div>
+                            <div style="min-width: 0;">
+                                <a href="{% url 'growth_os:lead_detail' lead.id %}" style="font-weight: 800; color: #091e42; text-decoration: none; font-size: 0.9rem; display: block; line-height: 1.25;">
+                                    {{ lead.company_name }}
+                                </a>
+                                <div style="font-size: 0.76rem; color: #64748b; margin-top: 2px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                                    <span>{{ lead.domain }}</span>
+                                    {% if lead.website %}
+                                    <a href="{{ lead.website }}" target="_blank" rel="noopener noreferrer" style="color: #006fe6; text-decoration: none;" title="Open company website">
+                                        <i data-feather="external-link" style="width: 11px; height: 11px;"></i>
+                                    </a>
+                                    {% endif %}
+                                </div>
+                                <div style="margin-top: 5px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
+                                    {% if lead.priority_tier == 1 %}
+                                    <span class="tier-badge tier-badge-1" style="padding: 2px 7px; font-size: 0.68rem;">Tier 1</span>
+                                    {% elif lead.priority_tier == 2 %}
+                                    <span class="tier-badge tier-badge-2" style="padding: 2px 7px; font-size: 0.68rem;">Tier 2</span>
+                                    {% elif lead.priority_tier == 3 %}
+                                    <span class="tier-badge tier-badge-3" style="padding: 2px 7px; font-size: 0.68rem;">Tier 3</span>
+                                    {% else %}
+                                    <span class="tier-badge tier-badge-4" style="padding: 2px 7px; font-size: 0.68rem;">Tier 4</span>
+                                    {% endif %}
+                                    <span style="font-size: 0.7rem; color: #64748b;">{{ lead.country }}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </td>
+
+                    <!-- 2. Company Phone & Email -->
+                    <td style="min-width: 245px;">
+                        <div style="display: flex; flex-direction: column; gap: 7px;">
+                            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                                {% if lead.display_email %}
+                                <a href="mailto:{{ lead.display_email }}" style="font-size: 0.82rem; font-weight: 700; color: #006fe6; text-decoration: none; word-break: break-all;">
+                                    <i data-feather="mail" style="width: 12px; height: 12px; vertical-align: middle; margin-right: 3px;"></i>
+                                    {{ lead.display_email }}
+                                </a>
+                                <button type="button" class="contact-copy-btn" onclick="copyContactValue('{{ lead.display_email|escapejs }}', 'Email')">Copy</button>
+                                {% else %}
+                                <span style="font-size: 0.78rem; color: #94a3b8; font-style: italic;">No email on file</span>
+                                {% endif %}
+                            </div>
+
+                            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                                {% if lead.display_phone %}
+                                <a href="tel:{{ lead.display_phone }}" style="font-size: 0.82rem; font-weight: 700; color: #0f172a; text-decoration: none;">
+                                    <i data-feather="phone" style="width: 12px; height: 12px; color: #059669; vertical-align: middle; margin-right: 3px;"></i>
+                                    {{ lead.display_phone }}
+                                </a>
+                                <button type="button" class="contact-copy-btn" onclick="copyContactValue('{{ lead.display_phone|escapejs }}', 'Phone')">Copy</button>
+                                {% else %}
+                                <span style="font-size: 0.78rem; color: #94a3b8; font-style: italic;">No phone on file</span>
+                                {% endif %}
+                            </div>
+
+                            <div>
+                                <button type="button" class="contact-copy-btn"
+                                    style="background: #ffffff; color: #091e42; border-color: #cbd5e1; padding: 3px 9px;"
+                                    data-lead-id="{{ lead.id }}"
+                                    data-company="{{ lead.company_name }}"
+                                    data-phone="{{ lead.phone|default_if_none:'' }}"
+                                    data-email="{{ lead.contact_email|default_if_none:'' }}"
+                                    data-careers="{{ lead.careers_url|default_if_none:'' }}"
+                                    onclick="openCompanyContactModal(this)">
+                                    <i data-feather="edit-3" style="width: 11px; height: 11px;"></i>
+                                    Edit Company Phone / Email
+                                </button>
+                            </div>
+                        </div>
+                    </td>
+
+                    <!-- 3. Decision-Maker Contacts -->
+                    <td style="min-width: 295px; max-width: 340px;">
+                        {% for contact in lead.contacts.all %}
+                        <div class="contact-dm-item">
+                            <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;">
+                                <div style="font-size: 0.82rem; font-weight: 800; color: #091e42;">
+                                    {{ contact.full_name }}
+                                    {% if contact.is_primary %}
+                                    <span style="font-size: 0.65rem; background: #dbeafe; color: #1d4ed8; padding: 1px 6px; border-radius: 9999px; font-weight: 800; margin-left: 3px;">Primary</span>
+                                    {% endif %}
+                                </div>
+                                <span style="font-size: 0.66rem; font-weight: 800; padding: 1px 7px; border-radius: 9999px; {% if contact.verification_status == 'VERIFIED_VALID' %}background: #dcfce7; color: #15803d;{% elif contact.verification_status == 'BOUNCED' %}background: #fef2f2; color: #dc2626;{% else %}background: #f1f5f9; color: #64748b;{% endif %}">
+                                    {{ contact.get_verification_status_display }}
+                                </span>
+                            </div>
+
+                            {% if contact.job_title %}
+                            <div style="font-size: 0.74rem; color: #475569; margin-top: 2px;">{{ contact.job_title }}</div>
+                            {% endif %}
+
+                            <div style="margin-top: 4px; font-size: 0.76rem; display: flex; flex-direction: column; gap: 2px;">
+                                {% if contact.email %}
+                                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+                                    <a href="mailto:{{ contact.email }}" style="color: #006fe6; font-weight: 600; text-decoration: none; word-break: break-all;">{{ contact.email }}</a>
+                                    <button type="button" class="contact-copy-btn" onclick="copyContactValue('{{ contact.email|escapejs }}', 'Contact Email')">Copy</button>
+                                </div>
+                                {% endif %}
+                                {% if contact.phone %}
+                                <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+                                    <span style="color: #0f172a; font-weight: 600;">{{ contact.phone }}</span>
+                                    <button type="button" class="contact-copy-btn" onclick="copyContactValue('{{ contact.phone|escapejs }}', 'Contact Phone')">Copy</button>
+                                </div>
+                                {% endif %}
+                            </div>
+
+                            <div style="margin-top: 6px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
+                                {% if contact.verification_status != 'VERIFIED_VALID' %}
+                                <form method="post" action="{% url 'growth_os:contacts_directory' %}" style="margin: 0;">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="toggle_verify_contact">
+                                    <input type="hidden" name="contact_id" value="{{ contact.id }}">
+                                    <input type="hidden" name="verification_status" value="VERIFIED_VALID">
+                                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                    <button type="submit" class="contact-copy-btn" style="color: #059669; border-color: #a7f3d0; background: #ecfdf5;">Verify</button>
+                                </form>
+                                {% endif %}
+                                {% if not contact.is_primary %}
+                                <form method="post" action="{% url 'growth_os:contacts_directory' %}" style="margin: 0;">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="set_primary_contact">
+                                    <input type="hidden" name="contact_id" value="{{ contact.id }}">
+                                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                    <button type="submit" class="contact-copy-btn">Set Primary</button>
+                                </form>
+                                {% endif %}
+                                <button type="button" class="contact-copy-btn"
+                                    data-contact-id="{{ contact.id }}"
+                                    data-lead-id="{{ lead.id }}"
+                                    data-company="{{ lead.company_name }}"
+                                    data-full-name="{{ contact.full_name }}"
+                                    data-job-title="{{ contact.job_title|default_if_none:'' }}"
+                                    data-email="{{ contact.email|default_if_none:'' }}"
+                                    data-phone="{{ contact.phone|default_if_none:'' }}"
+                                    data-linkedin="{{ contact.linkedin_url|default_if_none:'' }}"
+                                    data-status="{{ contact.verification_status }}"
+                                    data-primary="{% if contact.is_primary %}1{% else %}0{% endif %}"
+                                    onclick="openEditDecisionMakerModal(this)">Edit</button>
+                                {% if contact.linkedin_url %}
+                                <a href="{{ contact.linkedin_url }}" target="_blank" rel="noopener noreferrer" class="contact-copy-btn" style="text-decoration: none; color: #0284c7;">LinkedIn &nearr;</a>
+                                {% endif %}
+                                <form method="post" action="{% url 'growth_os:contacts_directory' %}" style="margin: 0;" onsubmit="return confirm('Delete contact {{ contact.full_name|escapejs }}?');">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="delete_contact">
+                                    <input type="hidden" name="contact_id" value="{{ contact.id }}">
+                                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                    <button type="submit" class="contact-copy-btn" style="color: #dc2626; border-color: #fecaca;">&times;</button>
+                                </form>
+                            </div>
+                        </div>
+                        {% empty %}
+                        <div style="font-size: 0.77rem; color: #94a3b8; margin-bottom: 6px;">No decision-makers added yet.</div>
+                        {% endfor %}
+
+                        <button type="button" class="contact-copy-btn"
+                            style="margin-top: 4px; background: #eff6ff; color: #006fe6; border-color: #bfdbfe; padding: 4px 10px;"
+                            data-lead-id="{{ lead.id }}"
+                            data-company="{{ lead.company_name }}"
+                            onclick="openAddDecisionMakerModal(this)">
+                            + Add Decision Maker
+                        </button>
+                    </td>
+
+                    <!-- 4. Social Profiles -->
+                    <td style="min-width: 145px;">
+                        <div style="display: flex; flex-wrap: wrap; gap: 5px;">
+                            {% for plat_key, plat_label, plat_url in lead.social_profile_items %}
+                            <a href="{{ plat_url }}" target="_blank" rel="noopener noreferrer" style="font-size: 0.72rem; font-weight: 700; color: #0f172a; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 7px; padding: 3px 8px; text-decoration: none;">
+                                {{ plat_label }} &nearr;
+                            </a>
+                            {% empty %}
+                            <span style="font-size: 0.75rem; color: #94a3b8;">None captured</span>
+                            {% endfor %}
+                        </div>
+                        {% if lead.last_scraped_at %}
+                        <div style="font-size: 0.69rem; color: #64748b; margin-top: 6px;">Scanned {{ lead.last_scraped_at|timesince }} ago</div>
+                        {% endif %}
+                    </td>
+
+                    <!-- 5. Actions -->
+                    <td style="text-align: right; white-space: nowrap;">
+                        <div style="display: inline-flex; flex-direction: column; gap: 6px; align-items: flex-end;">
+                            <form method="post" action="{% url 'growth_os:contacts_directory' %}" style="margin: 0;">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="scan_contact">
+                                <input type="hidden" name="lead_id" value="{{ lead.id }}">
+                                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                <button type="submit" class="gos-btn-primary" style="padding: 6px 11px; font-size: 0.76rem;" title="Thoroughly crawl website, /contact, /about-us & footer">
+                                    <i data-feather="crosshair" style="width: 12px; height: 12px;"></i>
+                                    Scan Site
+                                </button>
+                            </form>
+                            <a href="{% url 'growth_os:lead_detail' lead.id %}" class="gos-btn-secondary" style="padding: 5px 11px; font-size: 0.75rem;">
+                                Dossier &amp; Pitch &rarr;
+                            </a>
+                        </div>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="5" style="padding: 48px 24px; text-align: center;">
+                        <h3 style="font-size: 1.08rem; font-weight: 800; color: #091e42; margin: 0 0 6px 0;">No Matching Employer Contacts Found</h3>
+                        <p style="font-size: 0.84rem; color: #64748b; margin: 0 0 16px 0;">Adjust your search filters or discover new employers from the Discovery Hub.</p>
+                        <a href="{% url 'growth_os:contacts_directory' %}" class="gos-btn-secondary">Reset Filters</a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Pagination -->
+{% if is_paginated %}
+<div style="display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 20px;">
+    {% if page_obj.has_previous %}
+    <a href="?page={{ page_obj.previous_page_number }}{% if current_q %}&q={{ current_q|urlencode }}{% endif %}{% if current_reachability %}&reachability={{ current_reachability|urlencode }}{% endif %}{% if current_tier %}&tier={{ current_tier|urlencode }}{% endif %}{% if current_vertical %}&vertical={{ current_vertical|urlencode }}{% endif %}{% if current_country %}&country={{ current_country|urlencode }}{% endif %}{% if current_sort %}&sort={{ current_sort|urlencode }}{% endif %}" class="gos-btn-secondary" style="padding: 7px 14px;">&laquo; Previous</a>
+    {% endif %}
+    <span style="font-size: 0.82rem; font-weight: 700; color: #475569; padding: 0 10px;">
+        Page {{ page_obj.number }} of {{ paginator.num_pages }}
+    </span>
+    {% if page_obj.has_next %}
+    <a href="?page={{ page_obj.next_page_number }}{% if current_q %}&q={{ current_q|urlencode }}{% endif %}{% if current_reachability %}&reachability={{ current_reachability|urlencode }}{% endif %}{% if current_tier %}&tier={{ current_tier|urlencode }}{% endif %}{% if current_vertical %}&vertical={{ current_vertical|urlencode }}{% endif %}{% if current_country %}&country={{ current_country|urlencode }}{% endif %}{% if current_sort %}&sort={{ current_sort|urlencode }}{% endif %}" class="gos-btn-secondary" style="padding: 7px 14px;">Next &raquo;</a>
+    {% endif %}
+</div>
+{% endif %}
+
+<!-- Modal 1: Edit Company Direct Phone & Email -->
+<div id="companyContactModal" class="contacts-modal-backdrop" onclick="if (event.target === this) closeCompanyContactModal();">
+    <div class="gos-card gos-modal-panel" style="width: 100%; max-width: 500px; margin: 0;">
+        <div class="gos-card-header" style="margin-bottom: 14px;">
+            <h3 class="gos-card-title" id="companyContactModalTitle">Update Company Contact</h3>
+            <button type="button" onclick="closeCompanyContactModal()" style="border: none; background: #f1f5f9; width: 30px; height: 30px; border-radius: 8px; cursor: pointer; font-weight: 800; color: #475569;">&times;</button>
+        </div>
+
+        <form method="post" action="{% url 'growth_os:contacts_directory' %}">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="update_company_contact">
+            <input type="hidden" name="lead_id" id="ccLeadId">
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+
+            <div style="margin-bottom: 14px;">
+                <label class="gos-field-label">Company Contact / HR Email</label>
+                <input type="email" name="contact_email" id="ccEmail" class="gos-input" placeholder="careers@company.com">
+            </div>
+
+            <div style="margin-bottom: 14px;">
+                <label class="gos-field-label">Company Phone Number</label>
+                <input type="text" name="phone" id="ccPhone" class="gos-input" placeholder="+1 555-234-5678">
+            </div>
+
+            <div style="margin-bottom: 18px;">
+                <label class="gos-field-label">Careers Portal URL (Optional)</label>
+                <input type="url" name="careers_url" id="ccCareers" class="gos-input" placeholder="https://company.com/careers">
+            </div>
+
+            <div style="display: flex; justify-content: flex-end; gap: 10px;">
+                <button type="button" class="gos-btn-secondary" onclick="closeCompanyContactModal()">Cancel</button>
+                <button type="submit" class="gos-btn-primary">Save Company Contact</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Modal 2: Add / Edit Decision Maker -->
+<div id="decisionMakerModal" class="contacts-modal-backdrop" onclick="if (event.target === this) closeDecisionMakerModal();">
+    <div class="gos-card gos-modal-panel" style="width: 100%; max-width: 540px; margin: 0;">
+        <div class="gos-card-header" style="margin-bottom: 14px;">
+            <h3 class="gos-card-title" id="dmModalTitle">Add Decision Maker</h3>
+            <button type="button" onclick="closeDecisionMakerModal()" style="border: none; background: #f1f5f9; width: 30px; height: 30px; border-radius: 8px; cursor: pointer; font-weight: 800; color: #475569;">&times;</button>
+        </div>
+
+        <form method="post" action="{% url 'growth_os:contacts_directory' %}">
+            {% csrf_token %}
+            <input type="hidden" name="action" id="dmAction" value="add_contact">
+            <input type="hidden" name="lead_id" id="dmLeadId">
+            <input type="hidden" name="contact_id" id="dmContactId">
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+
+            <div class="gos-grid-2-tight" style="margin-bottom: 12px;">
+                <div>
+                    <label class="gos-field-label">Full Name *</label>
+                    <input type="text" name="full_name" id="dmFullName" class="gos-input" required placeholder="e.g. Sarah Jenkins">
+                </div>
+                <div>
+                    <label class="gos-field-label">Job Title</label>
+                    <input type="text" name="job_title" id="dmJobTitle" class="gos-input" placeholder="e.g. Head of Talent / CTO">
+                </div>
+            </div>
+
+            <div class="gos-grid-2-tight" style="margin-bottom: 12px;">
+                <div>
+                    <label class="gos-field-label">Direct Email</label>
+                    <input type="email" name="email" id="dmEmail" class="gos-input" placeholder="name@company.com">
+                </div>
+                <div>
+                    <label class="gos-field-label">Direct Phone</label>
+                    <input type="text" name="phone" id="dmPhone" class="gos-input" placeholder="+1 555-0192">
+                </div>
+            </div>
+
+            <div class="gos-grid-2-tight" style="margin-bottom: 14px;">
+                <div>
+                    <label class="gos-field-label">LinkedIn Profile URL</label>
+                    <input type="url" name="linkedin_url" id="dmLinkedin" class="gos-input" placeholder="https://linkedin.com/in/...">
+                </div>
+                <div>
+                    <label class="gos-field-label">Verification Status</label>
+                    <select name="verification_status" id="dmStatus" class="gos-select">
+                        {% for code, label in verification_choices %}
+                        <option value="{{ code }}">{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+
+            <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 0.84rem; font-weight: 700; color: #091e42; margin-bottom: 18px; cursor: pointer;">
+                <input type="checkbox" name="is_primary" id="dmPrimary" style="width: 17px; height: 17px; accent-color: #006fe6;">
+                Set as Primary Employer Contact
+            </label>
+
+            <div style="display: flex; justify-content: flex-end; gap: 10px;">
+                <button type="button" class="gos-btn-secondary" onclick="closeDecisionMakerModal()">Cancel</button>
+                <button type="submit" class="gos-btn-primary" id="dmSubmitBtn">Save Decision Maker</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Copy Feedback Toast -->
+<div id="contactsCopyToast" style="display: none; position: fixed; bottom: 24px; right: 24px; z-index: 1300; background: #091e42; color: #ffffff; padding: 10px 16px; border-radius: 10px; font-size: 0.82rem; font-weight: 700; box-shadow: 0 12px 28px rgba(6, 20, 46, 0.35);"></div>
+
+<script>
+function copyContactValue(val, label) {
+    if (!val) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(val);
+    }
+    var toast = document.getElementById('contactsCopyToast');
+    if (toast) {
+        toast.textContent = label + ' copied: ' + val;
+        toast.style.display = 'block';
+        clearTimeout(window._contactsToastTimer);
+        window._contactsToastTimer = setTimeout(function () {
+            toast.style.display = 'none';
+        }, 2200);
+    }
+}
+
+function openCompanyContactModal(btn) {
+    document.getElementById('ccLeadId').value = btn.getAttribute('data-lead-id') || '';
+    document.getElementById('companyContactModalTitle').textContent = 'Edit Contact: ' + (btn.getAttribute('data-company') || '');
+    document.getElementById('ccPhone').value = btn.getAttribute('data-phone') || '';
+    document.getElementById('ccEmail').value = btn.getAttribute('data-email') || '';
+    document.getElementById('ccCareers').value = btn.getAttribute('data-careers') || '';
+    document.getElementById('companyContactModal').classList.add('open');
+}
+
+function closeCompanyContactModal() {
+    document.getElementById('companyContactModal').classList.remove('open');
+}
+
+function openAddDecisionMakerModal(btn) {
+    document.getElementById('dmAction').value = 'add_contact';
+    document.getElementById('dmLeadId').value = btn.getAttribute('data-lead-id') || '';
+    document.getElementById('dmContactId').value = '';
+    document.getElementById('dmModalTitle').textContent = 'Add Contact: ' + (btn.getAttribute('data-company') || '');
+    document.getElementById('dmFullName').value = '';
+    document.getElementById('dmJobTitle').value = '';
+    document.getElementById('dmEmail').value = '';
+    document.getElementById('dmPhone').value = '';
+    document.getElementById('dmLinkedin').value = '';
+    document.getElementById('dmStatus').value = 'UNVERIFIED';
+    document.getElementById('dmPrimary').checked = true;
+    document.getElementById('dmSubmitBtn').textContent = 'Add Decision Maker';
+    document.getElementById('decisionMakerModal').classList.add('open');
+}
+
+function openEditDecisionMakerModal(btn) {
+    document.getElementById('dmAction').value = 'update_contact';
+    document.getElementById('dmLeadId').value = btn.getAttribute('data-lead-id') || '';
+    document.getElementById('dmContactId').value = btn.getAttribute('data-contact-id') || '';
+    document.getElementById('dmModalTitle').textContent = 'Edit Contact: ' + (btn.getAttribute('data-company') || '');
+    document.getElementById('dmFullName').value = btn.getAttribute('data-full-name') || '';
+    document.getElementById('dmJobTitle').value = btn.getAttribute('data-job-title') || '';
+    document.getElementById('dmEmail').value = btn.getAttribute('data-email') || '';
+    document.getElementById('dmPhone').value = btn.getAttribute('data-phone') || '';
+    document.getElementById('dmLinkedin').value = btn.getAttribute('data-linkedin') || '';
+    document.getElementById('dmStatus').value = btn.getAttribute('data-status') || 'UNVERIFIED';
+    document.getElementById('dmPrimary').checked = btn.getAttribute('data-primary') === '1';
+    document.getElementById('dmSubmitBtn').textContent = 'Save Changes';
+    document.getElementById('decisionMakerModal').classList.add('open');
+}
+
+function closeDecisionMakerModal() {
+    document.getElementById('decisionMakerModal').classList.remove('open');
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+    if (window.feather) {
+        feather.replace();
+    }
+});
+</script>
+{% endblock %}

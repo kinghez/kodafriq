@@ -87,10 +87,10 @@
                 <i data-feather="copy" style="width: 13px; height: 13px;"></i>
                 <span id="detailCopyLabel">Copy Text</span>
             </button>
-            {% if msg.status == 'SENT' %}
+            {% if msg.status == 'SENT' or msg.status == 'REPLIED' %}
             <button type="button" class="gos-btn-secondary" style="padding: 7px 13px; font-size: 0.8rem; border-color: #10b981; color: #059669 !important;" onclick="openDetailReplyModal()">
                 <i data-feather="message-circle" style="width: 13px; height: 13px;"></i>
-                Record Reply
+                {% if msg.status == 'REPLIED' %}Update Reply / Book Meeting{% else %}Record Reply{% endif %}
             </button>
             {% endif %}
         </div>
@@ -103,8 +103,39 @@
     {% endif %}
 
     {% if msg.reply_notes %}
-    <div style="margin-bottom: 16px; font-size: 0.82rem; color: #065f46; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; padding: 10px 14px;">
-        <strong>Prospect Reply Notes:</strong> {{ msg.reply_notes }}
+    <div style="margin-bottom: 18px; font-size: 0.84rem; color: #065f46; background: #ecfdf5; border: 1.5px solid #a7f3d0; border-radius: 12px; padding: 14px 16px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
+            <strong style="font-size: 0.9rem; color: #064e3b; display: inline-flex; align-items: center; gap: 6px;">
+                <i data-feather="message-square" style="width: 15px; height: 15px;"></i>
+                Employer Reply / Shortlist Request
+            </strong>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                {% if msg.reply_classification %}
+                <span style="font-size: 0.72rem; font-weight: 800; padding: 2px 9px; border-radius: 9999px; background: #059669; color: #ffffff;">
+                    {{ msg.get_reply_classification_display }}
+                </span>
+                {% endif %}
+                <form method="post" action="{% url 'growth_os:outreach_reply' msg.id %}" style="margin: 0;">
+                    {% csrf_token %}
+                    <input type="hidden" name="sentiment" value="meeting_booked">
+                    <input type="hidden" name="next" value="{% url 'growth_os:outreach_detail' msg.id %}">
+                    <button type="submit" class="gos-btn-secondary" style="padding: 4px 10px; font-size: 0.74rem; border-color: #059669; color: #047857 !important;">
+                        Confirm Meeting Scheduled (Stage 7) &rarr;
+                    </button>
+                </form>
+            </div>
+        </div>
+        <div style="line-height: 1.55; color: #065f46;">{{ msg.reply_notes|linebreaksbr }}</div>
+    </div>
+    {% elif shortlist_inquiry_activities %}
+    <div style="margin-bottom: 18px; font-size: 0.84rem; color: #065f46; background: #ecfdf5; border: 1.5px solid #a7f3d0; border-radius: 12px; padding: 14px 16px;">
+        <strong style="display: block; margin-bottom: 6px;">Shortlist Interview Request Logged ({{ msg.lead.company_name }})</strong>
+        {% for act in shortlist_inquiry_activities|slice:":2" %}
+        <div style="margin-top: 6px; padding-top: 6px; border-top: 1px solid #a7f3d0;">
+            <div style="font-weight: 700;">{{ act.summary }} ({{ act.created_at|date:"M d, Y H:i" }})</div>
+            <div style="line-height: 1.5;">{{ act.details|linebreaksbr }}</div>
+        </div>
+        {% endfor %}
     </div>
     {% endif %}
 
@@ -118,29 +149,25 @@
         {% if msg.channel == 'EMAIL' %}
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 16px;">
             <div>
-                <label style="display: block; font-size: 0.82rem; font-weight: 700; color: #091e42; margin-bottom: 6px;">Sender Email (From)</label>
-                <input type="email" name="sender_email" value="{{ msg.sender_email|default:default_sender_email }}" required placeholder="support@kodafriq.com"
-                    style="width: 100%; padding: 10px 13px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.9rem; color: #091e42; box-sizing: border-box;">
+                <label class="gos-field-label">Sender Email (From)</label>
+                <input type="email" name="sender_email" value="{{ msg.sender_email|default:default_sender_email }}" required placeholder="support@kodafriq.com" class="gos-input">
             </div>
             <div>
-                <label style="display: block; font-size: 0.82rem; font-weight: 700; color: #091e42; margin-bottom: 6px;">Recipient Email (To)</label>
-                <input type="email" name="recipient_email" value="{{ msg.display_recipient_email }}" placeholder="hiring@company.com"
-                    style="width: 100%; padding: 10px 13px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.9rem; color: #091e42; box-sizing: border-box;">
+                <label class="gos-field-label">Recipient Email (To)</label>
+                <input type="email" name="recipient_email" value="{{ msg.display_recipient_email }}" placeholder="hiring@company.com" class="gos-input">
             </div>
         </div>
         {% endif %}
 
         <div style="margin-bottom: 16px;">
-            <label style="display: block; font-size: 0.82rem; font-weight: 700; color: #091e42; margin-bottom: 6px;">Subject Line</label>
-            <input type="text" id="detailSubjectInput" name="subject" value="{{ msg.subject }}"
-                style="width: 100%; padding: 10px 13px; border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: 0.92rem; color: #091e42; font-weight: 600; box-sizing: border-box;">
+            <label class="gos-field-label">Subject Line</label>
+            <input type="text" id="detailSubjectInput" name="subject" value="{{ msg.subject }}" class="gos-input" style="font-weight: 700;">
         </div>
 
         <div style="margin-bottom: 20px;">
-            <label style="display: block; font-size: 0.82rem; font-weight: 700; color: #091e42; margin-bottom: 6px;">Outreach Message Body (Editable)</label>
-            <textarea id="detailBodyTextarea" name="body_text" rows="15"
-                style="width: 100%; padding: 14px 16px; border: 1.5px solid #cbd5e1; border-radius: 10px; font-size: 0.9rem; color: #091e42; line-height: 1.6; font-family: inherit; box-sizing: border-box;">{{ msg.body_text }}</textarea>
-            <div style="font-size: 0.76rem; color: #64748b; margin-top: 5px;">
+            <label class="gos-field-label">Outreach Message Body (Editable)</label>
+            <textarea id="detailBodyTextarea" name="body_text" rows="15" class="gos-input" style="padding: 14px 16px; line-height: 1.65;">{{ msg.body_text }}</textarea>
+            <div style="font-size: 0.76rem; color: #64748b; margin-top: 6px;">
                 Review and edit sender email, recipient email, subject, or body copy before approving to send.
             </div>
         </div>
@@ -158,9 +185,9 @@
                 </button>
                 {% endif %}
 
-                <button type="submit" class="gos-btn-primary" style="background: #10b981;">
+                <button type="submit" class="gos-btn-primary" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%);">
                     <i data-feather="send" style="width: 15px; height: 15px;"></i>
-                    {% if msg.status == 'SENT' %}Save Changes{% elif msg.channel == 'EMAIL' %}Approve &amp; Send Email{% else %}Approve &amp; Mark Sent{% endif %}
+                    {% if msg.status == 'SENT' or msg.status == 'REPLIED' %}Save Changes{% elif msg.channel == 'EMAIL' %}Approve &amp; Send Email{% else %}Approve &amp; Mark Sent{% endif %}
                 </button>
             </div>
         </div>
@@ -198,7 +225,7 @@
             </div>
             <div style="display: flex; align-items: center; justify-content: flex-end; gap: 8px; border-top: 1px solid #f1f5f9; padding-top: 14px;">
                 <button type="button" onclick="closeDetailReplyModal()" class="gos-btn-secondary">Cancel</button>
-                <button type="submit" class="gos-btn-primary" style="background: #10b981;">
+                <button type="submit" class="gos-btn-primary" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%);">
                     <i data-feather="check" style="width: 15px; height: 15px;"></i>
                     Record Reply &amp; Advance CRM
                 </button>

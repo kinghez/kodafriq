@@ -27,7 +27,13 @@ GENERIC_STOPWORDS = {
     'trainee', 'consultant', 'fulltime', 'hybrid', 'onsite', 'worldwide',
     'global', 'apply', 'posting', 'description', 'principal', 'chief',
     'engineer', 'developer', 'analyst', 'auditor', 'administrator',
+    'data', 'deep', 'side', 'which', 'should', 'hire', 'protection',
+    'retention', 'adoption', 'technology', 'tech', 'platform', 'system',
+    'systems', 'business', 'enterprise', 'digital', 'online', 'modern',
+    'scale', 'growth', 'guide',
 }
+
+PUBLIC_SHORTLIST_LIMIT = 3
 
 # Canonical domain taxonomy -> distinctive domain keywords/phrases
 DOMAIN_KEYWORDS = {
@@ -165,10 +171,10 @@ def _contains_token(text: str, token: str) -> bool:
     return bool(re.search(pattern, text, flags=re.IGNORECASE))
 
 
-def _infer_domains_from_text(text: str) -> set[str]:
-    """Detects candidate or vacancy domains from canonical domain keyword hits."""
+def _infer_domain_hit_counts(text: str) -> dict[str, int]:
+    """Counts canonical keyword hits per domain in text."""
     if not text:
-        return set()
+        return {}
     hits = {}
     for dom, kws in DOMAIN_KEYWORDS.items():
         count = 0
@@ -177,11 +183,61 @@ def _infer_domains_from_text(text: str) -> set[str]:
                 count += 1
         if count > 0:
             hits[dom] = count
+    return hits
+
+
+def _infer_domains_from_text(text: str) -> set[str]:
+    """Detects candidate or vacancy primary domain(s) from canonical keyword hits without leaking weak side-tags."""
+    hits = _infer_domain_hit_counts(text)
     if not hits:
         return set()
     max_hits = max(hits.values())
-    # Keep primary domain(s) with meaningful signal
-    return {dom for dom, cnt in hits.items() if cnt >= max(1, max_hits - 1) or cnt >= 2}
+    return {
+        dom for dom, cnt in hits.items()
+        if cnt >= max(1, max_hits - 1) and (cnt * 2 >= max_hits)
+    }
+
+
+def _are_domains_compatible(cand_domains: set[str], target_domains: set[str]) -> bool:
+    if not target_domains or not cand_domains:
+        return True
+    if target_domains & cand_domains:
+        return True
+    for td in target_domains:
+        if ADJACENT_DOMAINS.get(td, set()) & cand_domains:
+            return True
+    return False
+
+
+def _candidate_headline_conflicts_with_domains(headline: str, target_domains: set[str]) -> bool:
+    """
+    Detects when a candidate's headline explicitly leads with a non-adjacent primary discipline
+    (e.g., 'OP/IP Medical Coder (ICD-10-CM / CPT), Medical Billing Specialist, Certified Data Analyst')
+    against a non-healthcare employer target, preventing embarrassing cross-domain shortlists.
+    """
+    if not headline or not target_domains:
+        return False
+    head_hits = _infer_domain_hit_counts(headline)
+    if not head_hits:
+        return False
+
+    # Inspect the leading phrase of the headline (before first comma / pipe / slash)
+    lead_segment = re.split(r'[,|;/]', headline, maxsplit=1)[0].strip()
+    lead_hits = _infer_domain_hit_counts(lead_segment)
+
+    target_total = sum(head_hits.get(td, 0) for td in target_domains)
+    for dom, cnt in head_hits.items():
+        if dom in target_domains:
+            continue
+        is_adj = any(dom in ADJACENT_DOMAINS.get(td, set()) for td in target_domains)
+        if is_adj:
+            continue
+        # Reject if candidate's headline clearly has stronger non-adjacent identity (especially healthcare vs tech/finance)
+        if cnt > target_total:
+            return True
+        if dom == 'healthcare' and lead_hits.get('healthcare', 0) > 0 and 'healthcare' not in target_domains:
+            return True
+    return False
 
 
 def _extract_meaningful_terms(text: str) -> list[str]:
@@ -294,6 +350,10 @@ def _evaluate_candidate_against_spec(candidate: CandidateProfile, cand_ctx: dict
     structured_text = cand_ctx['structured_text']
     full_text = cand_ctx['full_text']
 
+    # Reject upfront when candidate's own headline clearly centers an unrelated discipline
+    if _candidate_headline_conflicts_with_domains(cand_ctx['headline'], target_domains):
+        return None
+
     # 1. Match explicit skills and meaningful job-title terms
     matched_structured = []
     matched_bio_only = []
@@ -392,7 +452,9 @@ def compute_lead_reverse_matches(lead: EmployerLead) -> int:
     Evaluates candidates against each active vacancy (or lead vertical when none exist),
     cleans out mismatched/stale records, and recalculates the lead's talent_fit_score.
     """
-    active_vacancies = list(lead.vacancies.filter(is_active=True).order_by('-is_persistent', '-days_open', '-created_at'))
+    from apps.growth_os.services.scraper import is_valid_job_title
+    raw_vacancies = list(lead.vacancies.filter(is_active=True).order_by('-is_persistent', '-days_open', '-created_at'))
+    active_vacancies = [v for v in raw_vacancies if is_valid_job_title(v.job_title)]
     specs = [_build_target_spec(lead, v) for v in active_vacancies] if active_vacancies else [_build_target_spec(lead, None)]
 
     # Exclude candidates actively placed or not looking
@@ -452,6 +514,7 @@ def compute_lead_reverse_matches(lead: EmployerLead) -> int:
         recognized_bio_terms = {kw for kw in all_domain_keywords if bio and _contains_token(bio, kw)}
 
         cand_ctx = {
+            'headline': headline,
             'structured_text': structured_text,
             'bio': bio,
             'full_text': full_text,
@@ -541,3 +604,124 @@ def compute_lead_reverse_matches(lead: EmployerLead) -> int:
 
     lead.save(update_fields=['talent_fit_score'])
     return lead.talent_fit_score
+
+
+def clean_matched_skills(skills) -> list[str]:
+    """Removes generic stopword noise from matched_skills lists."""
+    return [
+        str(s).strip()
+        for s in (skills or [])
+        if str(s).strip() and str(s).strip().lower() not in GENERIC_STOPWORDS
+    ]
+
+
+def _is_existing_match_valid(tm: TalentReverseMatch, lead: EmployerLead, valid_vacancy_ids: set = None) -> bool:
+    """
+    Validates that a persisted TalentReverseMatch record genuinely aligns with the
+    employer's valid vacancies/vertical and does not contain cross-domain or stopword leakage.
+    """
+    from apps.growth_os.services.scraper import is_valid_job_title
+
+    vac = tm.vacancy
+    if vac is not None:
+        if not vac.is_active or not is_valid_job_title(vac.job_title):
+            return False
+        if valid_vacancy_ids is not None and vac.id not in valid_vacancy_ids:
+            return False
+
+    raw_skills = [str(s).strip() for s in (tm.matched_skills or []) if str(s).strip()]
+    cleaned_skills = clean_matched_skills(raw_skills)
+    if raw_skills and not cleaned_skills:
+        return False
+
+    spec = _build_target_spec(lead, vac)
+    target_domains = spec['domains']
+    cand = tm.candidate
+    headline = cand.headline or ''
+
+    if _candidate_headline_conflicts_with_domains(headline, target_domains):
+        return False
+
+    # Check domain compatibility across headline & structured skills when target domain is explicit
+    if target_domains:
+        skill_names = [cs.skill.name for cs in cand.skills.all()]
+        cert_names = [getattr(c, 'certification_name', '') for c in cand.certifications.all()]
+        structured_blob = " | ".join([headline] + skill_names + cert_names)
+        cand_domains = _infer_domains_from_text(structured_blob)
+        if cand_domains and not _are_domains_compatible(cand_domains, target_domains):
+            # Allow cross-domain only when candidate explicitly shares >=2 clean target technical skills
+            explicit_hits = [s for s in cleaned_skills if s.lower() in {t.lower() for t in spec['explicit_skills']}]
+            if len(explicit_hits) < 2:
+                return False
+
+    return True
+
+
+def get_public_shortlist_matches(
+    lead: EmployerLead,
+    limit: int = PUBLIC_SHORTLIST_LIMIT,
+    vacancy_id: str = '',
+    auto_refresh: bool = True,
+) -> tuple[list, bool]:
+    """
+    Canonical shortlist selector shared identically by outreach pitch generation
+    and PublicCandidateShortlistView so emails and shortlist URLs ALWAYS show
+    the exact same candidate count and role-relevant talent.
+    Returns (matches_list, is_curated_shortlist).
+    """
+    from apps.growth_os.services.scraper import is_valid_job_title
+
+    raw_active_vacancies = list(
+        lead.vacancies.filter(is_active=True).order_by('-is_persistent', '-days_open', '-created_at')
+    )
+    valid_vacancies = [v for v in raw_active_vacancies if is_valid_job_title(v.job_title)]
+    valid_vacancy_ids = {v.id for v in valid_vacancies}
+
+    if auto_refresh and not TalentReverseMatch.objects.filter(lead=lead).exists():
+        compute_lead_reverse_matches(lead)
+
+    def _fetch_valid_rows():
+        qs = (
+            TalentReverseMatch.objects.filter(
+                lead=lead,
+                candidate__user__is_active=True,
+                match_score__gte=Decimal('50.00'),
+            )
+            .exclude(candidate__availability_status=CandidateProfile.Availability.NOT_LOOKING)
+            .select_related('candidate', 'candidate__user', 'vacancy')
+            .prefetch_related('candidate__skills__skill', 'candidate__certifications')
+            .order_by('-is_shortlisted', '-match_score')
+        )
+        rows = list(qs)
+        valid_rows = []
+        saw_invalid = False
+        for tm in rows:
+            if _is_existing_match_valid(tm, lead, valid_vacancy_ids=valid_vacancy_ids):
+                # Strip any historical stopword tags from display without requiring manual SQL cleanup
+                if tm.matched_skills:
+                    tm.matched_skills = clean_matched_skills(tm.matched_skills)
+                valid_rows.append(tm)
+            else:
+                saw_invalid = True
+        return rows, valid_rows, saw_invalid
+
+    raw_rows, valid_rows, saw_invalid = _fetch_valid_rows()
+
+    # Auto-clean stale pre-fix rows when no manually curated shortlist exists yet
+    if auto_refresh and saw_invalid and not any(r.is_shortlisted for r in valid_rows):
+        compute_lead_reverse_matches(lead)
+        _, valid_rows, _ = _fetch_valid_rows()
+
+    selected_vac = (vacancy_id or '').strip()
+    if selected_vac:
+        vac_rows = [tm for tm in valid_rows if tm.vacancy_id and str(tm.vacancy_id) == selected_vac]
+        curated_in_vac = [tm for tm in vac_rows if tm.is_shortlisted]
+        if curated_in_vac:
+            return curated_in_vac[:limit] if limit else curated_in_vac, True
+        return (vac_rows[:limit] if limit else vac_rows), False
+
+    curated_shortlist = [tm for tm in valid_rows if tm.is_shortlisted]
+    if curated_shortlist:
+        return curated_shortlist, True
+
+    return (valid_rows[:limit] if limit else valid_rows), False

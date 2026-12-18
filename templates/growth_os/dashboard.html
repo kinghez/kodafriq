@@ -3,79 +3,99 @@
 
 {% block growth_os_content %}
 <!-- Universal KPI Stat Cards -->
-<div class="kf-contracts-stats" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));">
-    <div class="kf-stat-card">
-        <div class="kf-stat-label">
-            <i data-feather="users" style="width: 14px; height: 14px; color: #006fe6;"></i>
-            Total Employer Leads
+<div class="kf-contracts-stats" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));">
+    <div class="gos-kpi-card" data-accent="blue">
+        <div class="gos-kpi-top">
+            <div>
+                <div class="gos-kpi-eyebrow">Total Employer Leads</div>
+                <div class="gos-kpi-val">{{ total_leads_count }}</div>
+            </div>
+            <div class="gos-kpi-icon-well" style="background: #eff6ff; color: #006fe6;">
+                <i data-feather="users" style="width: 19px; height: 19px;"></i>
+            </div>
         </div>
-        <div style="font-size: 1.85rem; font-weight: 800; color: #091e42; margin: 8px 0 4px 0;">
-            {{ total_leads_count }}
-        </div>
-        <div style="font-size: 0.78rem; color: #64748b;">Organizations across all sectors</div>
-    </div>
-
-    <div class="kf-stat-card" style="border-left: 4px solid #dc2626;">
-        <div class="kf-stat-label" style="color: #dc2626;">
-            <i data-feather="zap" style="width: 14px; height: 14px; color: #dc2626;"></i>
-            Tier 1 Prime Targets
-        </div>
-        <div style="font-size: 1.85rem; font-weight: 800; color: #dc2626; margin: 8px 0 4px 0;">
-            {{ tier_1_count }}
-        </div>
-        <div style="font-size: 0.78rem; color: #64748b;">High Intent (&ge;60) + High Fit (&ge;60)</div>
-    </div>
-
-    <div class="kf-stat-card" style="border-left: 4px solid #10b981;">
-        <div class="kf-stat-label" style="color: #059669;">
-            <i data-feather="dollar-sign" style="width: 14px; height: 14px; color: #059669;"></i>
-            Monthly Pipeline Value
-        </div>
-        <div style="font-size: 1.85rem; font-weight: 800; color: #059669; margin: 8px 0 4px 0;">
-            ${{ pipeline_value_usd|floatformat:0 }}<span
-                style="font-size: 0.85rem; font-weight: 600; color: #64748b;">/mo</span>
-        </div>
-        <div style="font-size: 0.78rem; color: #64748b;">Weighted: <strong>${{ weighted_pipeline_value_usd|floatformat:0 }}/mo</strong></div>
-    </div>
-
-    <div class="kf-stat-card">
-        <div class="kf-stat-label">
-            <i data-feather="award" style="width: 14px; height: 14px; color: #7c3aed;"></i>
-            Placements Won
-        </div>
-        <div style="font-size: 1.85rem; font-weight: 800; color: #7c3aed; margin: 8px 0 4px 0;">
-            {{ won_deals_count }}
-        </div>
-        <div style="font-size: 0.78rem; color: #64748b;">Win Rate: <strong>{{ win_rate_percent }}%</strong></div>
-    </div>
-
-    <div class="kf-stat-card">
-        <div class="kf-stat-label">
-            <i data-feather="briefcase" style="width: 14px; height: 14px; color: #006fe6;"></i>
-            Active Vacancies
-        </div>
-        <div style="font-size: 1.85rem; font-weight: 800; color: #091e42; margin: 8px 0 4px 0;">
-            {{ active_vacancies_count }}
-        </div>
-        <div style="font-size: 0.78rem; color: #64748b;">
-            <span style="color: #d97706; font-weight: 700;">{{ persistent_vacancies_count }}</span> persistent &gt;30
-            days
+        <div class="gos-kpi-foot">
+            <span>Across all sectors</span>
+            <a href="{% url 'growth_os:contacts_directory' %}" style="color: #006fe6; text-decoration: none; font-weight: 700;">Contacts &rarr;</a>
         </div>
     </div>
 
-    <div class="kf-stat-card">
-        <div class="kf-stat-label">
-            <i data-feather="columns" style="width: 14px; height: 14px; color: #006fe6;"></i>
-            Pipeline Deals
+    <div class="gos-kpi-card" data-accent="red">
+        <div class="gos-kpi-top">
+            <div>
+                <div class="gos-kpi-eyebrow" style="color: #dc2626;">Tier 1 Prime Targets</div>
+                <div class="gos-kpi-val" style="color: #dc2626;">{{ tier_1_count }}</div>
+            </div>
+            <div class="gos-kpi-icon-well" style="background: #fef2f2; color: #dc2626;">
+                <i data-feather="zap" style="width: 19px; height: 19px;"></i>
+            </div>
         </div>
-        <div style="font-size: 1.85rem; font-weight: 800; color: #091e42; margin: 8px 0 4px 0;">
-            {{ active_opportunities_count }}
+        <div class="gos-kpi-foot">
+            <span>Intent &ge;60 &bull; Fit &ge;60</span>
+            <a href="{% url 'growth_os:lead_list' %}?tier=1" style="color: #dc2626; text-decoration: none; font-weight: 700;">View &rarr;</a>
         </div>
-        <div style="font-size: 0.78rem; color: #64748b;">
-            <a href="{% url 'growth_os:pipeline_kanban' %}"
-                style="color: #006fe6; text-decoration: none; font-weight: 700;">
-                Open Kanban Board &rarr;
-            </a>
+    </div>
+
+    <div class="gos-kpi-card" data-accent="emerald">
+        <div class="gos-kpi-top">
+            <div>
+                <div class="gos-kpi-eyebrow" style="color: #059669;">Monthly Pipeline Value</div>
+                <div class="gos-kpi-val" style="color: #059669;">
+                    ${{ pipeline_value_usd|floatformat:0 }}<span style="font-size: 0.85rem; font-weight: 700; color: #64748b;">/mo</span>
+                </div>
+            </div>
+            <div class="gos-kpi-icon-well" style="background: #ecfdf5; color: #059669;">
+                <i data-feather="dollar-sign" style="width: 19px; height: 19px;"></i>
+            </div>
+        </div>
+        <div class="gos-kpi-foot">
+            <span>Weighted: <strong style="color: #091e42;">${{ weighted_pipeline_value_usd|floatformat:0 }}/mo</strong></span>
+        </div>
+    </div>
+
+    <div class="gos-kpi-card" data-accent="purple">
+        <div class="gos-kpi-top">
+            <div>
+                <div class="gos-kpi-eyebrow">Placements Won</div>
+                <div class="gos-kpi-val" style="color: #7c3aed;">{{ won_deals_count }}</div>
+            </div>
+            <div class="gos-kpi-icon-well" style="background: #f5f3ff; color: #7c3aed;">
+                <i data-feather="award" style="width: 19px; height: 19px;"></i>
+            </div>
+        </div>
+        <div class="gos-kpi-foot">
+            <span>Win Rate: <strong style="color: #091e42;">{{ win_rate_percent }}%</strong></span>
+        </div>
+    </div>
+
+    <div class="gos-kpi-card" data-accent="amber">
+        <div class="gos-kpi-top">
+            <div>
+                <div class="gos-kpi-eyebrow">Active Vacancies</div>
+                <div class="gos-kpi-val">{{ active_vacancies_count }}</div>
+            </div>
+            <div class="gos-kpi-icon-well" style="background: #fffbeb; color: #d97706;">
+                <i data-feather="briefcase" style="width: 19px; height: 19px;"></i>
+            </div>
+        </div>
+        <div class="gos-kpi-foot">
+            <span><strong style="color: #d97706;">{{ persistent_vacancies_count }}</strong> persistent &gt;30d</span>
+        </div>
+    </div>
+
+    <div class="gos-kpi-card" data-accent="blue">
+        <div class="gos-kpi-top">
+            <div>
+                <div class="gos-kpi-eyebrow">Pipeline Deals</div>
+                <div class="gos-kpi-val">{{ active_opportunities_count }}</div>
+            </div>
+            <div class="gos-kpi-icon-well" style="background: #eff6ff; color: #006fe6;">
+                <i data-feather="columns" style="width: 19px; height: 19px;"></i>
+            </div>
+        </div>
+        <div class="gos-kpi-foot">
+            <span>Active CRM opportunities</span>
+            <a href="{% url 'growth_os:pipeline_kanban' %}" style="color: #006fe6; text-decoration: none; font-weight: 700;">Open Kanban Board &rarr;</a>
         </div>
     </div>
 </div>
@@ -146,15 +166,12 @@
         <span style="font-size: 0.8rem; color: #64748b;">Progression from Lead Discovery to Commercial Placement</span>
     </div>
 
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 14px;">
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); gap: 14px;">
         {% for step in funnel_metrics %}
-        <div
-            style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; text-align: center;">
-            <div style="font-size: 0.75rem; font-weight: 700; color: #64748b; text-transform: uppercase;">{{ step.name }}</div>
-            <div style="font-size: 1.6rem; font-weight: 800; color: #091e42; margin: 6px 0 2px 0;">{{ step.count }}
-            </div>
-            <div
-                style="font-size: 0.82rem; font-weight: 700; color: {% if forloop.last %}#059669{% else %}#006fe6{% endif %};">
+        <div style="position: relative; background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%); border: 1px solid #e2e8f0; border-radius: 14px; padding: 18px 16px; text-align: center; box-shadow: 0 2px 6px rgba(15,23,42,0.03);">
+            <div style="font-size: 0.72rem; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.05em;">{{ step.name }}</div>
+            <div style="font-size: 1.75rem; font-weight: 800; color: #091e42; margin: 7px 0 5px 0; font-variant-numeric: tabular-nums;">{{ step.count }}</div>
+            <div style="display: inline-block; padding: 3px 9px; border-radius: 9999px; font-size: 0.75rem; font-weight: 700; {% if forloop.last %}background: #ecfdf5; color: #059669;{% else %}background: #eff6ff; color: #006fe6;{% endif %}">
                 {{ step.pct }}% conversion
             </div>
         </div>
@@ -177,68 +194,60 @@
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px;">
         <!-- Quadrant 1 -->
         <a href="{% url 'growth_os:lead_list' %}?tier=1" style="text-decoration: none; color: inherit;">
-            <div style="background: #fef2f2; border: 1.5px solid #fecaca; border-radius: 12px; padding: 18px; transition: transform 0.2s, box-shadow 0.2s;"
+            <div style="background: linear-gradient(180deg, #fff5f5 0%, #fef2f2 100%); border: 1.5px solid #fecaca; border-radius: 14px; padding: 20px; box-shadow: 0 4px 14px -4px rgba(220,38,38,0.12); transition: transform 0.2s, box-shadow 0.2s;"
                 onmouseover="this.style.transform='translateY(-2px)'" onmouseout="this.style.transform='translateY(0)'">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
                     <span class="tier-badge tier-badge-1">🔥 Tier 1: Prime Target</span>
-                    <span style="font-size: 1.5rem; font-weight: 800; color: #dc2626;">{{ tier_1_count }}</span>
+                    <span style="font-size: 1.6rem; font-weight: 800; color: #dc2626; font-variant-numeric: tabular-nums;">{{ tier_1_count }}</span>
                 </div>
-                <div style="font-size: 0.82rem; font-weight: 700; color: #991b1b; margin-bottom: 4px;">High Intent
-                    (&ge;60) + High Fit (&ge;60)</div>
-                <p style="font-size: 0.78rem; color: #7f1d1d; margin: 0; line-height: 1.4;">
-                    Active persistent hiring demand + immediate matched Kodafriq candidate bench. Dispatch personalized
-                    candidate shortlists now.
+                <div style="font-size: 0.82rem; font-weight: 700; color: #991b1b; margin-bottom: 4px;">High Intent (&ge;60) + High Fit (&ge;60)</div>
+                <p style="font-size: 0.78rem; color: #7f1d1d; margin: 0; line-height: 1.45;">
+                    Active persistent hiring demand + immediate matched Kodafriq candidate bench. Dispatch personalized candidate shortlists now.
                 </p>
             </div>
         </a>
 
         <!-- Quadrant 2 -->
         <a href="{% url 'growth_os:lead_list' %}?tier=2" style="text-decoration: none; color: inherit;">
-            <div style="background: #fffbeb; border: 1.5px solid #fde68a; border-radius: 12px; padding: 18px; transition: transform 0.2s, box-shadow 0.2s;"
+            <div style="background: linear-gradient(180deg, #fffdf5 0%, #fffbeb 100%); border: 1.5px solid #fde68a; border-radius: 14px; padding: 20px; box-shadow: 0 4px 14px -4px rgba(217,119,6,0.12); transition: transform 0.2s, box-shadow 0.2s;"
                 onmouseover="this.style.transform='translateY(-2px)'" onmouseout="this.style.transform='translateY(0)'">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
                     <span class="tier-badge tier-badge-2">🟡 Tier 2: Active Hiring</span>
-                    <span style="font-size: 1.5rem; font-weight: 800; color: #d97706;">{{ tier_2_count }}</span>
+                    <span style="font-size: 1.6rem; font-weight: 800; color: #d97706; font-variant-numeric: tabular-nums;">{{ tier_2_count }}</span>
                 </div>
-                <div style="font-size: 0.82rem; font-weight: 700; color: #92400e; margin-bottom: 4px;">High Intent
-                    (&ge;60) + Low Fit (&lt;60)</div>
-                <p style="font-size: 0.78rem; color: #78350f; margin: 0; line-height: 1.4;">
-                    Urgent client hiring needs with specialized skill gaps. Direct talent acquisition or train
-                    candidates via Academy modules.
+                <div style="font-size: 0.82rem; font-weight: 700; color: #92400e; margin-bottom: 4px;">High Intent (&ge;60) + Low Fit (&lt;60)</div>
+                <p style="font-size: 0.78rem; color: #78350f; margin: 0; line-height: 1.45;">
+                    Urgent client hiring needs with specialized skill gaps. Direct talent acquisition or train candidates via Academy modules.
                 </p>
             </div>
         </a>
 
         <!-- Quadrant 3 -->
         <a href="{% url 'growth_os:lead_list' %}?tier=3" style="text-decoration: none; color: inherit;">
-            <div style="background: #eff6ff; border: 1.5px solid #bfdbfe; border-radius: 12px; padding: 18px; transition: transform 0.2s, box-shadow 0.2s;"
+            <div style="background: linear-gradient(180deg, #f5f9ff 0%, #eff6ff 100%); border: 1.5px solid #bfdbfe; border-radius: 14px; padding: 20px; box-shadow: 0 4px 14px -4px rgba(37,99,235,0.12); transition: transform 0.2s, box-shadow 0.2s;"
                 onmouseover="this.style.transform='translateY(-2px)'" onmouseout="this.style.transform='translateY(0)'">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
                     <span class="tier-badge tier-badge-3">🔵 Tier 3: Passive Nurture</span>
-                    <span style="font-size: 1.5rem; font-weight: 800; color: #2563eb;">{{ tier_3_count }}</span>
+                    <span style="font-size: 1.6rem; font-weight: 800; color: #2563eb; font-variant-numeric: tabular-nums;">{{ tier_3_count }}</span>
                 </div>
-                <div style="font-size: 0.82rem; font-weight: 700; color: #1e40af; margin-bottom: 4px;">Low Intent
-                    (&lt;60) + High Fit (&ge;60)</div>
-                <p style="font-size: 0.78rem; color: #1e3a8a; margin: 0; line-height: 1.4;">
-                    Strong alignment with Kodafriq core competency (Billing/Coding). Low active vacancies; maintain
-                    monthly relationship touches.
+                <div style="font-size: 0.82rem; font-weight: 700; color: #1e40af; margin-bottom: 4px;">Low Intent (&lt;60) + High Fit (&ge;60)</div>
+                <p style="font-size: 0.78rem; color: #1e3a8a; margin: 0; line-height: 1.45;">
+                    Strong alignment with Kodafriq core competency (Billing/Coding). Low active vacancies; maintain monthly relationship touches.
                 </p>
             </div>
         </a>
 
         <!-- Quadrant 4 -->
         <a href="{% url 'growth_os:lead_list' %}?tier=4" style="text-decoration: none; color: inherit;">
-            <div style="background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 12px; padding: 18px; transition: transform 0.2s, box-shadow 0.2s;"
+            <div style="background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%); border: 1.5px solid #e2e8f0; border-radius: 14px; padding: 20px; box-shadow: 0 4px 14px -4px rgba(15,23,42,0.06); transition: transform 0.2s, box-shadow 0.2s;"
                 onmouseover="this.style.transform='translateY(-2px)'" onmouseout="this.style.transform='translateY(0)'">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
                     <span class="tier-badge tier-badge-4">⚪ Tier 4: Low Priority</span>
-                    <span style="font-size: 1.5rem; font-weight: 800; color: #64748b;">{{ tier_4_count }}</span>
+                    <span style="font-size: 1.6rem; font-weight: 800; color: #64748b; font-variant-numeric: tabular-nums;">{{ tier_4_count }}</span>
                 </div>
-                <div style="font-size: 0.82rem; font-weight: 700; color: #475569; margin-bottom: 4px;">Low Intent
-                    (&lt;60) + Low Fit (&lt;60)</div>
-                <p style="font-size: 0.78rem; color: #475569; margin: 0; line-height: 1.4;">
-                    Discovered or unverified organizations with no active hiring signals. Keep archived or auto-scan
-                    periodically for new signals.
+                <div style="font-size: 0.82rem; font-weight: 700; color: #475569; margin-bottom: 4px;">Low Intent (&lt;60) + Low Fit (&lt;60)</div>
+                <p style="font-size: 0.78rem; color: #475569; margin: 0; line-height: 1.45;">
+                    Discovered or unverified organizations with no active hiring signals. Keep archived or auto-scan periodically for new signals.
                 </p>
             </div>
         </a>

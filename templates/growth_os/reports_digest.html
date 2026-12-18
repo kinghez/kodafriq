@@ -61,37 +61,37 @@
 
 <!-- Primary KPIs Grid -->
 <div class="gos-metrics-grid" style="margin-bottom: 24px;">
-    <div class="metric-card">
+    <div class="metric-card gos-kpi-card" data-accent="blue">
         <div class="metric-title">NEW PROSPECTS SOURCED</div>
         <div class="metric-value">{{ digest.new_leads_count }}</div>
         <div class="metric-sub" style="color: #006fe6;">Catalogued in 7-day window</div>
     </div>
 
-    <div class="metric-card">
+    <div class="metric-card gos-kpi-card" data-accent="amber">
         <div class="metric-title">PERSISTENT VACANCIES</div>
-        <div class="metric-value" style="color: #f59e0b;">{{ digest.persistent_signals_count }}</div>
+        <div class="metric-value" style="color: #d97706;">{{ digest.persistent_signals_count }}</div>
         <div class="metric-sub">&ge; 30 days hiring friction</div>
     </div>
 
-    <div class="metric-card">
+    <div class="metric-card gos-kpi-card" data-accent="emerald">
         <div class="metric-title">TIER 1 TARGETS</div>
-        <div class="metric-value" style="color: #10b981;">{{ digest.tier_1_count }}</div>
+        <div class="metric-value" style="color: #059669;">{{ digest.tier_1_count }}</div>
         <div class="metric-sub">Intent &ge; 60% &bull; Fit &ge; 60%</div>
     </div>
 
-    <div class="metric-card">
+    <div class="metric-card gos-kpi-card" data-accent="purple">
         <div class="metric-title">OUTREACH RESPONSE RATE</div>
         <div class="metric-value">{{ digest.response_rate }}%</div>
         <div class="metric-sub">{{ digest.replies_count }} replies / {{ digest.outreach_sent_count }} sent</div>
     </div>
 
-    <div class="metric-card">
+    <div class="metric-card gos-kpi-card" data-accent="blue">
         <div class="metric-title">ACTIVE PIPELINE VALUE</div>
         <div class="metric-value" style="color: #006fe6;">${{ digest.active_pipeline_value|floatformat:0 }}</div>
         <div class="metric-sub">Monthly recurring value</div>
     </div>
 
-    <div class="metric-card">
+    <div class="metric-card gos-kpi-card" data-accent="emerald">
         <div class="metric-title">WON PLACEMENTS MRR</div>
         <div class="metric-value" style="color: #059669;">+${{ digest.won_mrr_added|floatformat:0 }}</div>
         <div class="metric-sub">{{ digest.deals_won_count }} deal(s) closed in window</div>
@@ -162,8 +162,8 @@
     </div>
 
     {% if digest.top_leads %}
-    <div style="overflow-x: auto;">
-        <table class="gos-table" style="width: 100%; border-collapse: collapse;">
+    <div class="gos-table-shell" style="border: none;">
+        <table class="gos-table">
             <thead>
                 <tr style="background: #f8fafc; border-bottom: 1.5px solid #e2e8f0; text-align: left;">
                     <th style="padding: 12px 18px; font-size: 0.75rem; font-weight: 700; color: #64748b; text-transform: uppercase;">Company</th>

@@ -3,7 +3,8 @@
 
 {% block title %}Employer Hiring Intent Detection | Kodafriq GrowthOS{% endblock %}
 
-{% block growth_os_header %}
+{% block extra_css %}
+{{ block.super }}
 <style>
     /* Responsive Styling for Employer Hiring Intent Detection Engine */
     .hi-container {
@@ -160,6 +161,10 @@
         }
     }
 </style>
+{% endblock %}
+
+{% block growth_os_header %}
+{{ block.super }}
 
 <!-- Top Breadcrumb & Status Bar -->
 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">

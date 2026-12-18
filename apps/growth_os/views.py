@@ -2112,6 +2112,9 @@ class OutreachQueueView(StaffRequiredMixin, ListView):
         if status_filter and status_filter != 'ALL':
             qs = qs.filter(status=status_filter)
 
+        if status_filter == 'REPLIED':
+            qs = qs.order_by('-sent_at', '-created_at')
+
         # Channel filter
         channel_filter = self.request.GET.get('channel', '').upper()
         if channel_filter and channel_filter != 'ALL':
@@ -2124,7 +2127,8 @@ class OutreachQueueView(StaffRequiredMixin, ListView):
                 Q(lead__company_name__icontains=q) |
                 Q(contact__full_name__icontains=q) |
                 Q(recipient_email__icontains=q) |
-                Q(subject__icontains=q)
+                Q(subject__icontains=q) |
+                Q(reply_notes__icontains=q)
             )
 
         return qs
@@ -2167,6 +2171,9 @@ class OutreachDetailView(StaffRequiredMixin, DetailView):
         ctx['openrouter_configured'] = ai_cfg['openrouter_configured']
         ctx['openrouter_model'] = ai_cfg['openrouter_model']
         ctx['openrouter_admin_url'] = ai_cfg['openrouter_admin_url']
+        ctx['shortlist_inquiry_activities'] = self.object.lead.activities.filter(
+            summary__icontains='Shortlist Interview Request'
+        ).order_by('-created_at')[:5]
         return ctx
 
 
@@ -2550,14 +2557,26 @@ class OutreachRecordReplyView(StaffRequiredMixin, View):
     """
     Records an inbound response from a prospect, updating outreach status and CRM stage.
     """
+    SENTIMENT_CLASSIFICATION_MAP = {
+        'meeting_booked': OutreachMessage.ReplyClassification.POSITIVE_MEETING,
+        'positive': OutreachMessage.ReplyClassification.POSITIVE_MEETING,
+        'neutral': OutreachMessage.ReplyClassification.INFO_REQUESTED,
+        'not_now': OutreachMessage.ReplyClassification.NOT_INTERESTED,
+        'negative': OutreachMessage.ReplyClassification.UNSUBSCRIBE,
+    }
+
     def post(self, request, pk):
         outreach = get_object_or_404(OutreachMessage, id=pk)
         sentiment = request.POST.get('sentiment', 'positive')
         notes = request.POST.get('reply_notes', '').strip()
 
         outreach.status = OutreachMessage.Status.REPLIED
-        outreach.reply_notes = notes
-        outreach.save(update_fields=['status', 'reply_notes'])
+        outreach.reply_classification = self.SENTIMENT_CLASSIFICATION_MAP.get(
+            sentiment, OutreachMessage.ReplyClassification.INFO_REQUESTED
+        )
+        if notes:
+            outreach.reply_notes = notes
+        outreach.save(update_fields=['status', 'reply_classification', 'reply_notes'])
 
         lead = outreach.lead
         opp, _ = CRMOpportunity.objects.get_or_create(lead=lead)
@@ -2598,56 +2617,99 @@ class PublicCandidateShortlistView(DetailView):
         context = super().get_context_data(**kwargs)
         lead = self.object
 
-        active_vacancies = list(
+        from apps.growth_os.services.matcher import get_public_shortlist_matches, PUBLIC_SHORTLIST_LIMIT
+        from apps.growth_os.services.scraper import is_valid_job_title
+
+        selected_vacancy_id = (self.request.GET.get('vacancy') or '').strip()
+        matches, is_curated_shortlist = get_public_shortlist_matches(
+            lead,
+            limit=PUBLIC_SHORTLIST_LIMIT,
+            vacancy_id=selected_vacancy_id,
+        )
+
+        raw_vacancies = list(
             lead.vacancies.filter(is_active=True).order_by('-is_persistent', '-days_open', '-created_at')
         )
-
-        # Generate matches if none exist yet
-        if not TalentReverseMatch.objects.filter(lead=lead).exists():
-            compute_lead_reverse_matches(lead)
-
-        base_qs = (
-            TalentReverseMatch.objects.filter(
-                lead=lead,
-                candidate__user__is_active=True,
-                match_score__gte=Decimal('50.00'),
-            )
-            .exclude(candidate__availability_status=CandidateProfile.Availability.NOT_LOOKING)
-            .select_related('candidate', 'candidate__user', 'vacancy')
-            .prefetch_related('candidate__skills__skill', 'candidate__certifications')
-        )
-
-        if active_vacancies:
-            base_qs = base_qs.filter(Q(vacancy__in=active_vacancies) | Q(vacancy__isnull=True))
-
-        # Optional vacancy role filter from query param
-        selected_vacancy_id = (self.request.GET.get('vacancy') or '').strip()
-        if selected_vacancy_id:
-            base_qs = base_qs.filter(vacancy_id=selected_vacancy_id)
-
-        # Exclude stale pre-fix rows whose matched_skills are solely generic stopwords (e.g. 'Role', 'Operational')
-        from apps.growth_os.services.matcher import GENERIC_STOPWORDS
-        all_candidates = []
-        for tm in base_qs.order_by('-is_shortlisted', '-match_score'):
-            skills = [str(s).strip().lower() for s in (tm.matched_skills or []) if str(s).strip()]
-            if skills and all(s in GENERIC_STOPWORDS for s in skills):
-                continue
-            all_candidates.append(tm)
-
-        curated_shortlist = [tm for tm in all_candidates if tm.is_shortlisted]
-        if curated_shortlist:
-            matches = curated_shortlist
-            is_curated_shortlist = True
-        else:
-            matches = all_candidates[:10]
-            is_curated_shortlist = False
+        valid_vacancies = [v for v in raw_vacancies if is_valid_job_title(v.job_title)]
 
         context['matches'] = matches
         context['is_curated_shortlist'] = is_curated_shortlist
         context['selected_vacancy_id'] = selected_vacancy_id
         context['inquiry_form'] = PublicShortlistInquiryForm()
-        context['active_vacancies'] = active_vacancies[:6]
+        context['active_vacancies'] = valid_vacancies[:6]
         return context
+
+
+def _record_shortlist_inquiry_on_outreach(
+    lead: EmployerLead,
+    contact: LeadContact,
+    full_name: str,
+    work_email: str,
+    phone: str,
+    requested_roles: str,
+    message_text: str,
+    shortlist_url: str,
+) -> OutreachMessage:
+    """
+    Syncs an employer's public shortlist form submission into OutreachMessage so
+    the reply appears immediately in Outreach Queue (Replied) and Outreach Detail.
+    """
+    now = timezone.now()
+    reply_entry = (
+        f"[Shortlist Interview Request — {now.strftime('%b %d, %Y %H:%M UTC')}]\n"
+        f"From: {full_name} ({work_email}{f' | {phone}' if phone else ''})\n"
+        f"Requested Candidate(s) / Role(s): {requested_roles or 'General Shortlist & Discovery Call'}\n"
+        f"Message: {message_text or 'Requested candidate dossiers and discovery interview.'}"
+    )
+
+    target_outreach = (
+        OutreachMessage.objects.filter(
+            lead=lead,
+            status__in=[OutreachMessage.Status.SENT, OutreachMessage.Status.REPLIED],
+        )
+        .order_by('-sent_at', '-created_at')
+        .first()
+    ) or (
+        OutreachMessage.objects.filter(lead=lead)
+        .exclude(status=OutreachMessage.Status.REJECTED)
+        .order_by('-created_at')
+        .first()
+    )
+
+    if target_outreach:
+        target_outreach.status = OutreachMessage.Status.REPLIED
+        target_outreach.reply_classification = OutreachMessage.ReplyClassification.POSITIVE_MEETING
+        if not target_outreach.contact_id:
+            target_outreach.contact = contact
+        if not target_outreach.recipient_email:
+            target_outreach.recipient_email = work_email
+        if not target_outreach.sent_at:
+            target_outreach.sent_at = now
+        if target_outreach.reply_notes:
+            target_outreach.reply_notes = f"{reply_entry}\n\n---\n\n{target_outreach.reply_notes}"
+        else:
+            target_outreach.reply_notes = reply_entry
+        target_outreach.save()
+        return target_outreach
+
+    return OutreachMessage.objects.create(
+        lead=lead,
+        contact=contact,
+        channel=OutreachMessage.Channel.EMAIL,
+        sequence_step=1,
+        sender_email=_get_outreach_ai_config()['default_sender_email'],
+        recipient_email=work_email,
+        subject=f"Public Shortlist Inquiry: {(requested_roles or lead.company_name)[:180]}",
+        body_text=(
+            f"Inbound employer inquiry submitted via Kodafriq Public Candidate Shortlist ({shortlist_url}).\n\n"
+            f"{reply_entry}"
+        ),
+        ai_model_used='shortlist-inquiry',
+        status=OutreachMessage.Status.REPLIED,
+        sent_at=now,
+        reply_classification=OutreachMessage.ReplyClassification.POSITIVE_MEETING,
+        reply_notes=reply_entry,
+    )
 
 
 class PublicShortlistInquireView(View):
@@ -2676,6 +2738,31 @@ class PublicShortlistInquireView(View):
                     'job_title': 'Hiring Contact (Self-Submitted)',
                     'is_primary': not lead.contacts.filter(is_primary=True).exists(),
                 }
+            )
+            if not created:
+                contact_updated = []
+                if phone and not contact.phone:
+                    contact.phone = phone[:50]
+                    contact_updated.append('phone')
+                if full_name and not contact.full_name:
+                    contact.full_name = full_name[:120]
+                    contact_updated.append('full_name')
+                if contact_updated:
+                    contact.save(update_fields=contact_updated)
+
+            # Record employer inquiry directly on Outreach so it appears under Outreach -> Replied
+            shortlist_url = request.build_absolute_uri(
+                reverse('growth_os:public_shortlist', kwargs={'pk': lead.id})
+            )
+            _record_shortlist_inquiry_on_outreach(
+                lead=lead,
+                contact=contact,
+                full_name=full_name,
+                work_email=work_email,
+                phone=phone,
+                requested_roles=requested_roles,
+                message_text=message_text,
+                shortlist_url=shortlist_url,
             )
 
             # Advance CRM opportunity stage to STAGE_6_REPLY_RECEIVED
@@ -3778,6 +3865,324 @@ class GrowthExecutiveDigestReportView(StaffRequiredMixin, TemplateView):
                 messages.error(request, f"Failed to send digest email: {res.get('error')}")
 
         return redirect('growth_os:reports_digest')
+
+
+class ContactsDirectoryView(StaffRequiredMixin, ListView):
+    """
+    Centralized Employer Contacts & Decision-Maker Directory:
+    Displays all discovered employers alongside their company phone, email, social
+    profiles, and individual LeadContact decision-makers, with inline management,
+    verification toggles, website scraping, and CSV export.
+    """
+    model = EmployerLead
+    template_name = 'growth_os/contacts_directory.html'
+    context_object_name = 'leads'
+    paginate_by = 25
+
+    def _filtered_queryset(self):
+        qs = EmployerLead.objects.select_related(
+            'assigned_staff', 'crm_opportunity'
+        ).prefetch_related('contacts', 'vacancies')
+
+        q = (self.request.GET.get('q') or '').strip()
+        if q:
+            qs = qs.filter(
+                Q(company_name__icontains=q)
+                | Q(domain__icontains=q)
+                | Q(country__icontains=q)
+                | Q(city__icontains=q)
+                | Q(phone__icontains=q)
+                | Q(contact_email__icontains=q)
+                | Q(contacts__full_name__icontains=q)
+                | Q(contacts__email__icontains=q)
+                | Q(contacts__phone__icontains=q)
+                | Q(contacts__job_title__icontains=q)
+            )
+
+        reachability = (self.request.GET.get('reachability') or '').strip().lower()
+        if reachability == 'email':
+            qs = qs.filter(Q(contact_email__gt='') | Q(contacts__email__gt=''))
+        elif reachability == 'phone':
+            qs = qs.filter(Q(phone__gt='') | Q(contacts__phone__gt=''))
+        elif reachability == 'both':
+            qs = qs.filter(
+                (Q(contact_email__gt='') | Q(contacts__email__gt=''))
+                & (Q(phone__gt='') | Q(contacts__phone__gt=''))
+            )
+        elif reachability == 'missing':
+            qs = qs.filter(phone='', contact_email='').exclude(
+                Q(contacts__email__gt='') | Q(contacts__phone__gt='')
+            )
+        elif reachability == 'verified':
+            qs = qs.filter(contacts__verification_status=LeadContact.VerificationStatus.VERIFIED_VALID)
+
+        tier = (self.request.GET.get('tier') or '').strip()
+        if tier == '1':
+            qs = qs.filter(hiring_intent_score__gte=60, talent_fit_score__gte=60)
+        elif tier == '2':
+            qs = qs.filter(hiring_intent_score__gte=60, talent_fit_score__lt=60)
+        elif tier == '3':
+            qs = qs.filter(hiring_intent_score__lt=60, talent_fit_score__gte=60)
+        elif tier == '4':
+            qs = qs.filter(hiring_intent_score__lt=60, talent_fit_score__lt=60)
+
+        vertical = (self.request.GET.get('vertical') or '').strip()
+        if vertical:
+            qs = qs.filter(industry_vertical=vertical)
+
+        country = (self.request.GET.get('country') or '').strip()
+        if country:
+            qs = qs.filter(country__iexact=country)
+
+        qs = qs.distinct()
+
+        sort = (self.request.GET.get('sort') or 'priority').strip()
+        if sort == 'contacts_count':
+            qs = qs.annotate(contacts_total=Count('contacts', distinct=True)).order_by(
+                '-contacts_total', '-hiring_intent_score', 'company_name'
+            )
+        elif sort == 'recent_scraped':
+            qs = qs.order_by('-last_scraped_at', '-updated_at')
+        elif sort == 'name':
+            qs = qs.order_by('company_name')
+        else:
+            qs = qs.order_by('-hiring_intent_score', '-talent_fit_score', '-created_at')
+
+        return qs
+
+    def get_queryset(self):
+        return self._filtered_queryset()
+
+    def get(self, request, *args, **kwargs):
+        if (request.GET.get('export') or '').strip().lower() == 'csv':
+            return self._export_contacts_csv(self._filtered_queryset())
+        return super().get(request, *args, **kwargs)
+
+    def _export_contacts_csv(self, queryset):
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="kodafriq_growth_os_contacts.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            'Company Name', 'Domain', 'Website', 'Country', 'City', 'Industry Vertical',
+            'Priority Tier', 'Company Email', 'Company Phone',
+            'Primary Decision Maker', 'Contact Title', 'Contact Email', 'Contact Phone',
+            'Verification Status', 'Contact LinkedIn', 'Total Decision Makers', 'Social Links'
+        ])
+        for lead in queryset:
+            primary = lead.primary_contact
+            socials = '; '.join(f"{lbl}: {url}" for _, lbl, url in lead.social_profile_items)
+            writer.writerow([
+                lead.company_name,
+                lead.domain,
+                lead.website,
+                lead.country,
+                lead.city,
+                lead.get_industry_vertical_display(),
+                f"Tier {lead.priority_tier}",
+                lead.contact_email or '',
+                lead.phone or '',
+                primary.full_name if primary else '',
+                primary.job_title if primary else '',
+                primary.email if primary else '',
+                primary.phone if primary else '',
+                primary.get_verification_status_display() if primary else '',
+                primary.linkedin_url if primary else '',
+                lead.contacts.count(),
+                socials,
+            ])
+        return response
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        all_leads = EmployerLead.objects.all()
+
+        ctx['total_employers_count'] = all_leads.count()
+        ctx['with_email_count'] = all_leads.filter(
+            Q(contact_email__gt='') | Q(contacts__email__gt='')
+        ).distinct().count()
+        ctx['with_phone_count'] = all_leads.filter(
+            Q(phone__gt='') | Q(contacts__phone__gt='')
+        ).distinct().count()
+        ctx['verified_contacts_count'] = LeadContact.objects.filter(
+            verification_status=LeadContact.VerificationStatus.VERIFIED_VALID
+        ).count()
+        ctx['missing_contacts_count'] = all_leads.filter(
+            phone='', contact_email=''
+        ).exclude(
+            Q(contacts__email__gt='') | Q(contacts__phone__gt='')
+        ).distinct().count()
+
+        ctx['total_matching_count'] = self.object_list.count()
+        ctx['current_q'] = (self.request.GET.get('q') or '').strip()
+        ctx['current_reachability'] = (self.request.GET.get('reachability') or '').strip()
+        ctx['current_tier'] = (self.request.GET.get('tier') or '').strip()
+        ctx['current_vertical'] = (self.request.GET.get('vertical') or '').strip()
+        ctx['current_country'] = (self.request.GET.get('country') or '').strip()
+        ctx['current_sort'] = (self.request.GET.get('sort') or 'priority').strip()
+
+        ctx['industry_choices'] = EmployerLead.IndustryVertical.choices
+        ctx['verification_choices'] = LeadContact.VerificationStatus.choices
+        ctx['country_choices'] = sorted(
+            {c.strip() for c in all_leads.values_list('country', flat=True) if c and c.strip()}
+        )
+        ctx['contact_form'] = LeadContactForm()
+        return ctx
+
+    def _safe_next_url(self, request):
+        next_url = (request.POST.get('next') or '').strip()
+        if next_url.startswith('/growth-os/'):
+            return next_url
+        return reverse('growth_os:contacts_directory')
+
+    def _advance_contact_identified(self, lead):
+        opp, _ = CRMOpportunity.objects.get_or_create(lead=lead)
+        if opp.stage in (
+            CRMOpportunity.Stage.STAGE_1_DISCOVERED,
+            CRMOpportunity.Stage.STAGE_2_QUALIFIED,
+            CRMOpportunity.Stage.STAGE_3_HIRING_SIGNAL,
+        ):
+            opp.stage = CRMOpportunity.Stage.STAGE_4_CONTACT_IDENTIFIED
+            opp.win_probability_percent = max(opp.win_probability_percent, 55)
+            opp.save(update_fields=['stage', 'win_probability_percent', 'updated_at'])
+
+    def post(self, request, *args, **kwargs):
+        action = (request.POST.get('action') or '').strip()
+        redirect_url = self._safe_next_url(request)
+
+        if action == 'update_company_contact':
+            lead = get_object_or_404(EmployerLead, id=request.POST.get('lead_id'))
+            phone = (request.POST.get('phone') or '').strip()[:80]
+            email = (request.POST.get('contact_email') or '').strip()
+            careers_url = (request.POST.get('careers_url') or '').strip()
+            if email:
+                try:
+                    validate_email(email)
+                except ValidationError:
+                    messages.error(request, f"Please enter a valid company email address ('{email}' is invalid).")
+                    return redirect(redirect_url)
+            lead.phone = phone
+            lead.contact_email = email
+            if careers_url:
+                lead.careers_url = careers_url
+            lead.save()
+            lead.recalculate_intent_score()
+            if email or phone:
+                self._advance_contact_identified(lead)
+            CRMActivity.objects.create(
+                lead=lead,
+                activity_type=CRMActivity.ActivityType.NOTE,
+                summary=f"Updated Company Contact ({lead.company_name})",
+                details=f"Phone: {phone or 'Cleared'} | Email: {email or 'Cleared'}",
+                performed_by=request.user,
+            )
+            messages.success(request, f"Saved direct company contact details for {lead.company_name}.")
+            return redirect(redirect_url)
+
+        if action == 'add_contact':
+            lead = get_object_or_404(EmployerLead, id=request.POST.get('lead_id'))
+            form = LeadContactForm(request.POST)
+            if form.is_valid():
+                contact = form.save(commit=False)
+                contact.lead = lead
+                if contact.is_primary:
+                    lead.contacts.update(is_primary=False)
+                contact.save()
+                if contact.email and not lead.contact_email:
+                    lead.contact_email = contact.email
+                    lead.save(update_fields=['contact_email'])
+                if contact.phone and not lead.phone:
+                    lead.phone = contact.phone
+                    lead.save(update_fields=['phone'])
+                lead.recalculate_intent_score()
+                if contact.email or contact.phone:
+                    self._advance_contact_identified(lead)
+                CRMActivity.objects.create(
+                    lead=lead,
+                    activity_type=CRMActivity.ActivityType.NOTE,
+                    summary=f"Decision Maker Added: {contact.full_name}",
+                    details=f"{contact.job_title or 'Contact'} | {contact.email or 'No email'} | {contact.phone or 'No phone'}",
+                    performed_by=request.user,
+                )
+                messages.success(request, f"Added {contact.full_name} to {lead.company_name}.")
+            else:
+                first_err = next(iter(form.errors.values()))[0] if form.errors else 'Invalid contact details.'
+                messages.error(request, f"Could not add contact: {first_err}")
+            return redirect(redirect_url)
+
+        if action == 'update_contact':
+            contact = get_object_or_404(LeadContact, id=request.POST.get('contact_id'))
+            form = LeadContactForm(request.POST, instance=contact)
+            if form.is_valid():
+                updated = form.save(commit=False)
+                if updated.is_primary:
+                    contact.lead.contacts.exclude(id=contact.id).update(is_primary=False)
+                updated.save()
+                contact.lead.recalculate_intent_score()
+                CRMActivity.objects.create(
+                    lead=contact.lead,
+                    activity_type=CRMActivity.ActivityType.NOTE,
+                    summary=f"Updated Decision Maker: {updated.full_name}",
+                    details=f"Status: {updated.get_verification_status_display()} | {updated.email or 'No email'} | {updated.phone or 'No phone'}",
+                    performed_by=request.user,
+                )
+                messages.success(request, f"Updated contact {updated.full_name}.")
+            else:
+                first_err = next(iter(form.errors.values()))[0] if form.errors else 'Invalid contact data.'
+                messages.error(request, f"Could not update contact: {first_err}")
+            return redirect(redirect_url)
+
+        if action == 'toggle_verify_contact':
+            contact = get_object_or_404(LeadContact, id=request.POST.get('contact_id'))
+            next_status = (request.POST.get('verification_status') or '').strip()
+            if next_status in LeadContact.VerificationStatus.values:
+                contact.verification_status = next_status
+                contact.save(update_fields=['verification_status'])
+                contact.lead.recalculate_intent_score()
+                messages.success(
+                    request,
+                    f"Marked {contact.full_name} as {contact.get_verification_status_display()}."
+                )
+            return redirect(redirect_url)
+
+        if action == 'set_primary_contact':
+            contact = get_object_or_404(LeadContact, id=request.POST.get('contact_id'))
+            contact.lead.contacts.update(is_primary=False)
+            contact.is_primary = True
+            contact.save(update_fields=['is_primary'])
+            messages.success(request, f"Set {contact.full_name} as primary contact for {contact.lead.company_name}.")
+            return redirect(redirect_url)
+
+        if action == 'delete_contact':
+            contact = get_object_or_404(LeadContact, id=request.POST.get('contact_id'))
+            lead = contact.lead
+            name = contact.full_name
+            contact.delete()
+            lead.recalculate_intent_score()
+            messages.success(request, f"Removed contact '{name}' from {lead.company_name}.")
+            return redirect(redirect_url)
+
+        if action == 'scan_contact':
+            lead = get_object_or_404(EmployerLead, id=request.POST.get('lead_id'))
+            res = inspect_lead_career_page(lead)
+            if res.get('success'):
+                found_bits = []
+                if res.get('phone_found'):
+                    found_bits.append(f"Phone: {res['phone_found']}")
+                if res.get('email_found'):
+                    found_bits.append(f"Email: {res['email_found']}")
+                if res.get('contacts_added'):
+                    found_bits.append(f"{res['contacts_added']} contact(s) saved")
+                if res.get('social_count'):
+                    found_bits.append(f"{res['social_count']} social profile(s)")
+                summary_txt = ", ".join(found_bits) if found_bits else "Site scanned; no new phone/email exposed."
+                messages.success(request, f"Scanned {lead.company_name}: {summary_txt}")
+            else:
+                messages.warning(request, f"Could not scan {lead.company_name}: {res.get('error', 'Site unreachable')}")
+            return redirect(redirect_url)
+
+        messages.warning(request, "Unrecognized contact management action.")
+        return redirect(redirect_url)
+
 
 
 
