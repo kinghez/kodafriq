@@ -19,10 +19,16 @@
         <a href="{% url 'growth_os:contacts_directory' %}" class="gos-tab-link {% if 'contacts' in request.resolver_match.view_name %}active{% endif %}">
             <i data-feather="phone-call" style="width: 15px; height: 15px;"></i>
             <span>Contacts</span>
+            {% if gos_tab_notifications.contacts %}
+            <span class="gos-tab-count-badge" data-gos-tab-badge="contacts">{% if gos_tab_notifications.contacts > 99 %}99+{% else %}{{ gos_tab_notifications.contacts }}{% endif %}</span>
+            {% endif %}
         </a>
         <a href="{% url 'growth_os:discovery_hub' %}" class="gos-tab-link {% if 'discovery' in request.resolver_match.view_name %}active{% endif %}">
             <i data-feather="compass" style="width: 15px; height: 15px;"></i>
             <span>Discovery</span>
+            {% if gos_tab_notifications.discovery %}
+            <span class="gos-tab-count-badge" data-gos-tab-badge="discovery">{% if gos_tab_notifications.discovery > 99 %}99+{% else %}{{ gos_tab_notifications.discovery }}{% endif %}</span>
+            {% endif %}
         </a>
         <a href="{% url 'growth_os:hiring_intent' %}" class="gos-tab-link {% if 'intent' in request.resolver_match.view_name or 'signals' in request.resolver_match.view_name %}active{% endif %}">
             <i data-feather="activity" style="width: 15px; height: 15px;"></i>
@@ -35,6 +41,9 @@
         <a href="{% url 'growth_os:outreach_queue' %}" class="gos-tab-link {% if 'outreach' in request.resolver_match.view_name %}active{% endif %}">
             <i data-feather="send" style="width: 15px; height: 15px;"></i>
             <span>Outreach</span>
+            {% if gos_tab_notifications.outreach %}
+            <span class="gos-tab-count-badge" data-gos-tab-badge="outreach">{% if gos_tab_notifications.outreach > 99 %}99+{% else %}{{ gos_tab_notifications.outreach }}{% endif %}</span>
+            {% endif %}
         </a>
         <a href="{% url 'growth_os:reports_digest' %}" class="gos-tab-link {% if 'reports' in request.resolver_match.view_name %}active{% endif %}">
             <i data-feather="bar-chart-2" style="width: 15px; height: 15px;"></i>

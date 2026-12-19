@@ -518,6 +518,11 @@ class OutreachMessage(models.Model):
         related_name='approved_growth_outreaches'
     )
     sent_at = models.DateTimeField(null=True, blank=True)
+    replied_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Timestamp of most recent inbound prospect reply"
+    )
     reply_classification = models.CharField(
         max_length=30,
         choices=ReplyClassification.choices,
@@ -821,6 +826,34 @@ class LeadConversionInvitation(models.Model):
 
     def __str__(self):
         return f"{self.company_name} <{self.target_email}> [{self.get_status_display()}]"
+
+
+class GrowthOSTabReadState(models.Model):
+    """
+    Stores per-admin read cursors for GrowthOS tabs (Contacts, Discovery, Outreach)
+    so unread counters persist across logins and clear per user once they open a tab.
+    """
+    class Tab(models.TextChoices):
+        CONTACTS = 'contacts', 'Contacts'
+        DISCOVERY = 'discovery', 'Discovery'
+        OUTREACH = 'outreach', 'Outreach'
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='growth_os_tab_states',
+    )
+    tab = models.CharField(max_length=20, choices=Tab.choices)
+    last_seen_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        unique_together = ('user', 'tab')
+        verbose_name = "GrowthOS Tab Read State"
+        verbose_name_plural = "GrowthOS Tab Read States"
+
+    def __str__(self):
+        return f"{self.user.username} - {self.tab} (seen {self.last_seen_at:%Y-%m-%d %H:%M})"
+
 
 
 

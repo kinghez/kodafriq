@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 from .models import (
     EmployerLead, LeadContact, HiringSignal, TalentReverseMatch,
     OutreachMessage, CRMOpportunity, CRMActivity, GrowthAutomationLog,
-    GrowthOSAIConfig, LeadConversionInvitation, normalize_company_domain
+    GrowthOSAIConfig, LeadConversionInvitation, GrowthOSTabReadState, normalize_company_domain
 )
 from .forms import (
     EmployerLeadForm, LeadContactForm, HiringSignalForm,
@@ -61,6 +61,7 @@ from .services.crm_service import (
     decline_conversion_invitation,
     get_kanban_board_data, ensure_opportunities_for_all_leads
 )
+from .services.tab_notifications import mark_growth_os_tab_seen
 from apps.accounts.models import User, EmployerProfile, CandidateProfile
 from apps.contracts.models import Contract
 from apps.dashboard.permissions import staff_has_dashboard_perm
@@ -667,6 +668,10 @@ class EmployerDiscoveryHubView(StaffRequiredMixin, TemplateView):
     employers across search engines, LinkedIn, Indeed, and industry directories.
     """
     template_name = 'growth_os/discovery_hub.html'
+
+    def get(self, request, *args, **kwargs):
+        mark_growth_os_tab_seen(request.user, GrowthOSTabReadState.Tab.DISCOVERY)
+        return super().get(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
@@ -2113,6 +2118,10 @@ class OutreachQueueView(StaffRequiredMixin, ListView):
     context_object_name = 'outreaches'
     paginate_by = 20
 
+    def get(self, request, *args, **kwargs):
+        mark_growth_os_tab_seen(request.user, GrowthOSTabReadState.Tab.OUTREACH)
+        return super().get(request, *args, **kwargs)
+
     def get_queryset(self):
         qs = OutreachMessage.objects.select_related('lead', 'contact').order_by('-created_at')
 
@@ -2580,12 +2589,13 @@ class OutreachRecordReplyView(StaffRequiredMixin, View):
         notes = request.POST.get('reply_notes', '').strip()
 
         outreach.status = OutreachMessage.Status.REPLIED
+        outreach.replied_at = timezone.now()
         outreach.reply_classification = self.SENTIMENT_CLASSIFICATION_MAP.get(
             sentiment, OutreachMessage.ReplyClassification.INFO_REQUESTED
         )
         if notes:
             outreach.reply_notes = notes
-        outreach.save(update_fields=['status', 'reply_classification', 'reply_notes'])
+        outreach.save(update_fields=['status', 'replied_at', 'reply_classification', 'reply_notes'])
 
         lead = outreach.lead
         opp, _ = CRMOpportunity.objects.get_or_create(lead=lead)
@@ -2687,6 +2697,7 @@ def _record_shortlist_inquiry_on_outreach(
 
     if target_outreach:
         target_outreach.status = OutreachMessage.Status.REPLIED
+        target_outreach.replied_at = now
         target_outreach.reply_classification = OutreachMessage.ReplyClassification.POSITIVE_MEETING
         if not target_outreach.contact_id:
             target_outreach.contact = contact
@@ -2716,6 +2727,7 @@ def _record_shortlist_inquiry_on_outreach(
         ai_model_used='shortlist-inquiry',
         status=OutreachMessage.Status.REPLIED,
         sent_at=now,
+        replied_at=now,
         reply_classification=OutreachMessage.ReplyClassification.POSITIVE_MEETING,
         reply_notes=reply_entry,
     )
@@ -4109,6 +4121,7 @@ class ContactsDirectoryView(StaffRequiredMixin, ListView):
     def get(self, request, *args, **kwargs):
         if (request.GET.get('export') or '').strip().lower() == 'csv':
             return self._export_contacts_csv(self._filtered_queryset())
+        mark_growth_os_tab_seen(request.user, GrowthOSTabReadState.Tab.CONTACTS)
         return super().get(request, *args, **kwargs)
 
     def _export_contacts_csv(self, queryset):

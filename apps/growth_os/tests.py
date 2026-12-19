@@ -3305,3 +3305,139 @@ class GrowthOSDomainOutreachPositioningTests(TestCase):
         self.assertEqual(pitch.subject, 'Vetted AI Engineers for Nova AI Labs')
         self.assertIn('AI engineers', pitch.body_text)
 
+
+class GrowthOSTabNotificationTests(TestCase):
+    """
+    Verifies per-admin unread badge counters on Contacts, Discovery, and Outreach tabs:
+    - Shows exact unread counts after new items are added and when admin logs in
+    - Clears immediately when that specific admin opens the corresponding tab
+    - Persists cleared state across re-login and stays independent per admin user
+    """
+
+    def setUp(self):
+        self.admin_a = User.objects.create_user(
+            username='notif_admin_a',
+            email='admin_a@kodafriq.com',
+            password='Password123!',
+            role=User.Role.STAFF,
+        )
+        self.admin_b = User.objects.create_user(
+            username='notif_admin_b',
+            email='admin_b@kodafriq.com',
+            password='Password123!',
+            role=User.Role.STAFF,
+        )
+        _grant_growth_os_permission(self.admin_a)
+        _grant_growth_os_permission(self.admin_b)
+
+    def test_per_admin_contacts_discovery_outreach_badges_appear_and_clear_on_open(self):
+        from django.utils import timezone
+        import datetime
+
+        # Pre-seed an existing older outreach sent BEFORE Admin A/B joined (for reply test)
+        old_ts = timezone.now() - datetime.timedelta(hours=2)
+        self.admin_a.date_joined = timezone.now() - datetime.timedelta(minutes=5)
+        self.admin_a.save(update_fields=['date_joined'])
+        self.admin_b.date_joined = self.admin_a.date_joined
+        self.admin_b.save(update_fields=['date_joined'])
+
+        client_a = Client()
+        client_a.login(username='notif_admin_a', password='Password123!')
+
+        # Initially zero unread badges
+        res_empty = client_a.get(reverse('growth_os:dashboard'))
+        self.assertEqual(res_empty.status_code, 200)
+        self.assertNotContains(res_empty, 'data-gos-tab-badge="contacts"')
+        self.assertNotContains(res_empty, 'data-gos-tab-badge="discovery"')
+        self.assertNotContains(res_empty, 'data-gos-tab-badge="outreach"')
+
+        client_a.logout()
+
+        # Add 2 new discovered leads (one with direct phone), 2 LeadContacts, and 2 outreach items (1 created + 1 reply)
+        lead_1 = EmployerLead.objects.create(
+            company_name='Alpha Tech AI',
+            domain='alphatechai.example',
+            phone='+1-555-0101',
+        )
+        lead_2 = EmployerLead.objects.create(
+            company_name='Beta Cloud Inc',
+            domain='betacloud.example',
+        )
+        LeadContact.objects.create(
+            lead=lead_2,
+            full_name='Jane Doe',
+            email='jane@betacloud.example',
+            is_primary=True,
+        )
+        LeadContact.objects.create(
+            lead=lead_2,
+            full_name='John Smith',
+            email='john@betacloud.example',
+        )
+
+        OutreachMessage.objects.create(
+            lead=lead_1,
+            channel=OutreachMessage.Channel.EMAIL,
+            subject='Intro Draft',
+            body_text='Hello Alpha',
+            status=OutreachMessage.Status.DRAFT_PENDING_APPROVAL,
+        )
+        # Replied existing message
+        old_msg = OutreachMessage.objects.create(
+            lead=lead_2,
+            channel=OutreachMessage.Channel.EMAIL,
+            subject='Old Outreach',
+            body_text='Previously sent',
+            status=OutreachMessage.Status.REPLIED,
+            replied_at=timezone.now(),
+        )
+        OutreachMessage.objects.filter(pk=old_msg.pk).update(created_at=old_ts)
+
+        # Admin A logs back in and opens Overview -> sees 3 Contacts (2 LeadContact + lead_1 with phone), 2 Discovery, 2 Outreach
+        client_a.login(username='notif_admin_a', password='Password123!')
+        dash_a = client_a.get(reverse('growth_os:dashboard'))
+        self.assertContains(dash_a, '<span class="gos-tab-count-badge" data-gos-tab-badge="contacts">3</span>', html=True)
+        self.assertContains(dash_a, '<span class="gos-tab-count-badge" data-gos-tab-badge="discovery">2</span>', html=True)
+        self.assertContains(dash_a, '<span class="gos-tab-count-badge" data-gos-tab-badge="outreach">2</span>', html=True)
+
+        # Admin A opens Contacts tab -> Contacts badge disappears immediately, while Discovery & Outreach stay visible
+        contacts_res = client_a.get(reverse('growth_os:contacts_directory'))
+        self.assertEqual(contacts_res.status_code, 200)
+        self.assertNotContains(contacts_res, 'data-gos-tab-badge="contacts"')
+        self.assertContains(contacts_res, 'data-gos-tab-badge="discovery"')
+        self.assertContains(contacts_res, 'data-gos-tab-badge="outreach"')
+
+        # Admin A logs out and logs back in -> Contacts remains cleared while Discovery & Outreach remain unread
+        client_a.logout()
+        client_a.login(username='notif_admin_a', password='Password123!')
+        relogin_dash_a = client_a.get(reverse('growth_os:dashboard'))
+        self.assertNotContains(relogin_dash_a, 'data-gos-tab-badge="contacts"')
+        self.assertContains(relogin_dash_a, '<span class="gos-tab-count-badge" data-gos-tab-badge="discovery">2</span>', html=True)
+        self.assertContains(relogin_dash_a, '<span class="gos-tab-count-badge" data-gos-tab-badge="outreach">2</span>', html=True)
+
+        # Meanwhile Admin B (separate admin) STILL sees Contacts = 3 until Admin B opens Contacts
+        client_b = Client()
+        client_b.login(username='notif_admin_b', password='Password123!')
+        dash_b = client_b.get(reverse('growth_os:dashboard'))
+        self.assertContains(dash_b, '<span class="gos-tab-count-badge" data-gos-tab-badge="contacts">3</span>', html=True)
+        self.assertContains(dash_b, '<span class="gos-tab-count-badge" data-gos-tab-badge="discovery">2</span>', html=True)
+        self.assertContains(dash_b, '<span class="gos-tab-count-badge" data-gos-tab-badge="outreach">2</span>', html=True)
+
+        # Admin A opens Discovery & Outreach -> both badges disappear for Admin A
+        disc_res_a = client_a.get(reverse('growth_os:discovery_hub'))
+        self.assertNotContains(disc_res_a, 'data-gos-tab-badge="discovery"')
+        outreach_res_a = client_a.get(reverse('growth_os:outreach_queue'))
+        self.assertNotContains(outreach_res_a, 'data-gos-tab-badge="outreach"')
+
+        # Adding 1 more contact after clearing increments only Contacts to 1 for Admin A
+        LeadContact.objects.create(
+            lead=lead_1,
+            full_name='New After Clear',
+            email='new@alphatechai.example',
+        )
+        final_dash_a = client_a.get(reverse('growth_os:dashboard'))
+        self.assertContains(final_dash_a, '<span class="gos-tab-count-badge" data-gos-tab-badge="contacts">1</span>', html=True)
+        self.assertNotContains(final_dash_a, 'data-gos-tab-badge="discovery"')
+        self.assertNotContains(final_dash_a, 'data-gos-tab-badge="outreach"')
+
+
