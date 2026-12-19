@@ -6,100 +6,96 @@
 {% block extra_css %}
 {{ block.super }}
 <style>
+.convert-grid {
+    display: grid;
+    grid-template-columns: 1fr 380px;
+    gap: 24px;
+    align-items: start;
+}
+
+@media (max-width: 992px) {
     .convert-grid {
-        display: grid;
-        grid-template-columns: 1fr 380px;
-        gap: 24px;
-        align-items: start;
+        grid-template-columns: 1fr;
     }
+}
 
-    @media (max-width: 992px) {
-        .convert-grid {
-            grid-template-columns: 1fr;
-        }
-    }
+.form-section-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    padding: 24px;
+    margin-bottom: 24px;
+    box-shadow: 0 1px 4px rgba(9, 30, 66, 0.03);
+}
 
-    .form-section-card {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 14px;
-        padding: 24px;
-        margin-bottom: 24px;
-        box-shadow: 0 1px 4px rgba(9, 30, 66, 0.03);
-    }
+.form-section-title {
+    font-size: 1.05rem;
+    font-weight: 800;
+    color: #091e42;
+    margin: 0 0 16px 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
 
-    .form-section-title {
-        font-size: 1.05rem;
-        font-weight: 800;
-        color: #091e42;
-        margin: 0 0 16px 0;
-        display: flex;
-        align-items: center;
-        gap: 10px;
-    }
+.form-row-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-bottom: 16px;
+}
 
-    .form-row-2 {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 16px;
-        margin-bottom: 16px;
-    }
+.form-group {
+    margin-bottom: 16px;
+}
 
-    .form-group {
-        margin-bottom: 16px;
-    }
+.form-group label {
+    display: block;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: #334155;
+    margin-bottom: 6px;
+}
 
-    .form-group label {
-        display: block;
-        font-size: 0.82rem;
-        font-weight: 700;
-        color: #334155;
-        margin-bottom: 6px;
-    }
+.summary-sidebar-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    padding: 24px;
+    box-shadow: 0 1px 4px rgba(9, 30, 66, 0.03);
+    position: sticky;
+    top: 24px;
+}
 
+@media (max-width: 992px) {
     .summary-sidebar-card {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 14px;
-        padding: 24px;
-        box-shadow: 0 1px 4px rgba(9, 30, 66, 0.03);
-        position: sticky;
-        top: 24px;
+        position: static;
     }
+}
 
-    @media (max-width: 992px) {
-        .summary-sidebar-card {
-            position: static;
-        }
+@media (max-width: 640px) {
+    .form-row-2 {
+        grid-template-columns: 1fr;
     }
-
-    @media (max-width: 640px) {
-        .form-row-2 {
-            grid-template-columns: 1fr;
-        }
-
-        .form-section-card,
-        .summary-sidebar-card {
-            padding: 18px 16px;
-        }
-
-        .convert-actions-row {
-            justify-content: stretch !important;
-        }
-
-        .convert-actions-row>a,
-        .convert-actions-row>button {
-            flex: 1 1 100%;
-            justify-content: center;
-        }
+    .form-section-card,
+    .summary-sidebar-card {
+        padding: 18px 16px;
     }
+    .convert-actions-row {
+        justify-content: stretch !important;
+    }
+    .convert-actions-row > a,
+    .convert-actions-row > button {
+        flex: 1 1 100%;
+        justify-content: center;
+    }
+}
 </style>
 {% endblock %}
 
 {% block growth_os_content %}
 <div style="margin-bottom: 20px;">
-    <a href="{% url 'growth_os:lead_detail' lead.id %}"
-        style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; font-weight: 600; color: #64748b; text-decoration: none;">
+    <a href="{% url 'growth_os:lead_detail' lead.id %}" style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; font-weight: 600; color: #64748b; text-decoration: none;">
         <i data-feather="arrow-left" style="width: 15px; height: 15px;"></i>
         Back to Lead Dossier
     </a>
@@ -108,6 +104,13 @@
 <div class="convert-grid">
     <!-- Main Conversion Form -->
     <div>
+        {% if pending_invitation %}
+        <div style="background: #fffbeb; border: 1px solid #fde68a; border-left: 4px solid #f59e0b; border-radius: 10px; padding: 14px 18px; margin-bottom: 18px; font-size: 0.85rem; color: #92400e;">
+            <strong>Awaiting Employer Approval:</strong> An onboarding approval link was sent to
+            <strong>{{ pending_invitation.target_email }}</strong> on {{ pending_invitation.created_at|date:"M d, Y H:i" }}.
+            Once the employer approves via that email, they will be converted automatically. Submitting this form again sends a fresh invite link.
+        </div>
+        {% endif %}
         <form method="post" action="">
             {% csrf_token %}
 
@@ -125,8 +128,7 @@
                     <div class="form-group">
                         <label>{{ form.email.label }} *</label>
                         {{ form.email }}
-                        {% if form.email.errors %}<div style="color: #dc2626; font-size: 0.78rem; margin-top: 4px;">{{
-                            form.email.errors }}</div>{% endif %}
+                        {% if form.email.errors %}<div style="color: #dc2626; font-size: 0.78rem; margin-top: 4px;">{{ form.email.errors }}</div>{% endif %}
                     </div>
                     <div class="form-group">
                         <label>{{ form.company_name.label }} *</label>
@@ -180,15 +182,13 @@
                         <i data-feather="file-text" style="width: 20px; height: 20px; color: #059669;"></i>
                         2. Initial Placement Contract
                     </h2>
-                    <label
-                        style="display: inline-flex; align-items: center; gap: 8px; font-size: 0.85rem; font-weight: 700; color: #091e42; cursor: pointer;">
+                    <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 0.85rem; font-weight: 700; color: #091e42; cursor: pointer;">
                         {{ form.create_contract }}
                         <span>{{ form.create_contract.label }}</span>
                     </label>
                 </div>
                 <p style="font-size: 0.85rem; color: #64748b; margin-top: -6px; margin-bottom: 20px;">
-                    Optionally draft an initial Kodafriq service agreement directly linking a matched candidate to this
-                    employer.
+                    Optionally draft an initial Kodafriq service agreement directly linking a matched candidate to this employer.
                 </p>
 
                 <div class="form-group">
@@ -211,8 +211,7 @@
                     <div class="form-group">
                         <label>{{ form.rate_per_hour.label }}</label>
                         {{ form.rate_per_hour }}
-                        <span style="font-size: 0.72rem; color: #64748b;">Kodafriq standard 10% platform fee applies
-                            automatically</span>
+                        <span style="font-size: 0.72rem; color: #64748b;">Kodafriq standard 10% platform fee applies automatically</span>
                     </div>
                     <div class="form-group">
                         <label>{{ form.weekly_hour_limit.label }}</label>
@@ -227,15 +226,13 @@
             </div>
 
             <!-- Action Buttons -->
-            <div class="convert-actions-row"
-                style="display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 14px;">
+            <div class="convert-actions-row" style="display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 14px;">
                 <a href="{% url 'growth_os:lead_detail' lead.id %}" class="gos-btn-secondary">
                     Cancel
                 </a>
-                <button type="submit" class="gos-btn-primary"
-                    style="background: #059669; padding: 12px 24px; font-size: 0.95rem;">
-                    <i data-feather="check-circle" style="width: 18px; height: 18px;"></i>
-                    Complete 1-Click Conversion
+                <button type="submit" class="gos-btn-primary" style="background: #059669; padding: 12px 24px; font-size: 0.95rem;">
+                    <i data-feather="send" style="width: 18px; height: 18px;"></i>
+                    Send Approval &amp; Convert Invite
                 </button>
             </div>
         </form>
@@ -258,14 +255,13 @@
         </div>
 
         <div style="font-size: 0.82rem; color: #475569; line-height: 1.6; margin-bottom: 20px;">
-            <p style="margin: 0 0 10px 0;"><strong>What happens upon conversion:</strong></p>
+            <p style="margin: 0 0 10px 0;"><strong>How 1-click email-approved conversion works:</strong></p>
             <ul style="margin: 0; padding-left: 20px;">
-                <li>Creates an active <code>EmployerProfile</code> marked <strong>Approved</strong>.</li>
-                <li>Creates an employer user credentials account.</li>
-                <li>Transitions pipeline stage to <strong>10. Placement Won (Success)</strong>.</li>
-                <li>Updates lead status to <strong>Converted</strong>.</li>
-                <li>Optionally creates a pending <strong>Contract (KD-XXXX)</strong>.</li>
-                <li>Logs complete timestamped audit activity in CRM history.</li>
+                <li>Sends an approval invitation email to the employer address above.</li>
+                <li>Once the employer clicks <strong>Approve</strong>, they are converted automatically:</li>
+                <li>Creates an active <code>EmployerProfile</code> marked <strong>Approved</strong> &amp; employer user account.</li>
+                <li>Transitions pipeline stage to <strong>10. Placement Won (Success)</strong> and updates lead status to <strong>Converted</strong>.</li>
+                <li>Provisions the optional initial <strong>Contract (KD-XXXX)</strong> and logs CRM audit activity.</li>
             </ul>
         </div>
 
@@ -275,12 +271,10 @@
                 Top Matched Candidates ({{ matches.count }}):
             </div>
             {% for m in matches|slice:":3" %}
-            <div
-                style="display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px dashed #f1f5f9; font-size: 0.8rem;">
+            <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px dashed #f1f5f9; font-size: 0.8rem;">
                 <div>
                     <strong style="color: #091e42;">{{ m.candidate.full_name }}</strong>
-                    <div style="font-size: 0.72rem; color: #64748b;">{{ m.candidate.headline|default:"Candidate" }}
-                    </div>
+                    <div style="font-size: 0.72rem; color: #64748b;">{{ m.candidate.headline|default:"Candidate" }}</div>
                 </div>
                 <span class="score-tag" style="color: #059669; font-weight: 800;">{{ m.match_score }}%</span>
             </div>
@@ -290,3 +284,4 @@
     </div>
 </div>
 {% endblock %}
+

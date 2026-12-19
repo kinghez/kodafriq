@@ -1,0 +1,89 @@
+{% extends "emails/base_email.html" %}
+
+{% block content %}
+<h1>Approve Your Employer Account on Kodafriq</h1>
+
+<p>Hello {{ contact_name }},</p>
+
+<p>
+    Our team has prepared an official Employer Portal profile on <strong>Kodafriq</strong> for
+    <strong>{{ company_name }}</strong> so your organization can manage pre-vetted talent,
+    direct placements, and engagement contracts in one workspace.
+</p>
+
+<p>
+    Before we activate your employer account and onboarding dossier, please review the details
+    below and confirm your approval using the secure link at the bottom of this message.
+</p>
+
+<div class="info-card">
+    <table>
+        <tr>
+            <td class="info-label">Organization:</td>
+            <td class="info-value">{{ company_name }}</td>
+        </tr>
+        <tr>
+            <td class="info-label">Employer Email:</td>
+            <td class="info-value">{{ target_email }}</td>
+        </tr>
+        <tr>
+            <td class="info-label">Invitation Expires:</td>
+            <td class="info-value">{{ expires_at|date:"M d, Y" }}</td>
+        </tr>
+    </table>
+</div>
+
+{% if contract_data %}
+<div class="info-card" style="border-left-color: #10b981;">
+    <table>
+        <tr>
+            <td class="info-label">Drafted Role:</td>
+            <td class="info-value">{{ contract_data.title|default:"Initial Placement Contract" }}</td>
+        </tr>
+        {% if candidate_name %}
+        <tr>
+            <td class="info-label">Proposed Talent:</td>
+            <td class="info-value">{{ candidate_name }}</td>
+        </tr>
+        {% endif %}
+        <tr>
+            <td class="info-label">Engagement Type:</td>
+            <td class="info-value">{{ contract_data.contract_type|default:"HOURLY" }}</td>
+        </tr>
+        {% if contract_data.contract_type == 'MILESTONE' and contract_data.total_milestone_amount %}
+        <tr>
+            <td class="info-label">Milestone Rate:</td>
+            <td class="info-value">${{ contract_data.total_milestone_amount }} USD (+ 10% platform fee)</td>
+        </tr>
+        {% elif contract_data.rate_per_hour %}
+        <tr>
+            <td class="info-label">Net Hourly Rate:</td>
+            <td class="info-value">${{ contract_data.rate_per_hour }}/hr ({{ contract_data.weekly_hour_limit|default:"40" }} hrs/wk max)</td>
+        </tr>
+        {% endif %}
+    </table>
+</div>
+{% endif %}
+
+<table width="100%" cellpadding="0" cellspacing="0" style="margin: 24px 0;">
+    <tr>
+        <td align="center">
+            <a href="{{ approval_url }}" class="btn-primary" target="_blank">
+                Review &amp; Approve Conversion
+            </a>
+        </td>
+    </tr>
+</table>
+
+<p style="font-size: 13px; color: #475569;">
+    Once you click <strong>Approve</strong> on the confirmation page, your organization is automatically converted into an approved Kodafriq Employer{% if contract_data %} and your initial contract draft will be provisioned{% endif %}.
+</p>
+
+<p style="font-size: 12px; color: #64748B; word-break: break-all;">
+    Or open this secure link directly: <a href="{{ approval_url }}" style="color: #0066FF;">{{ approval_url }}</a>
+</p>
+
+<div class="security-note">
+    If you did not expect this onboarding invitation or do not wish to activate an employer account on Kodafriq, you can decline the invitation directly on the confirmation link above or ignore this message.
+</div>
+{% endblock %}

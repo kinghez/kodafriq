@@ -1,4 +1,5 @@
 import logging
+import smtplib
 from django.core.mail import send_mail
 from django.template.loader import render_to_string
 from django.utils.html import strip_tags
@@ -39,14 +40,28 @@ class EmailService:
             plain_message = strip_tags(html_message)
             from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'Kodafriq Platform <notifications@kodafriq.com>')
 
-            send_mail(
-                subject=f"Kodafriq | {subject}",
-                message=plain_message,
-                from_email=from_email,
-                recipient_list=recipient_list,
-                html_message=html_message,
-                fail_silently=False
-            )
+            try:
+                send_mail(
+                    subject=f"Kodafriq | {subject}",
+                    message=plain_message,
+                    from_email=from_email,
+                    recipient_list=recipient_list,
+                    html_message=html_message,
+                    fail_silently=False
+                )
+            except smtplib.SMTPSenderRefused:
+                host_user = (getattr(settings, 'EMAIL_HOST_USER', '') or '').strip()
+                if host_user and host_user.lower() != from_email.lower():
+                    send_mail(
+                        subject=f"Kodafriq | {subject}",
+                        message=plain_message,
+                        from_email=f"Kodafriq <{host_user}>",
+                        recipient_list=recipient_list,
+                        html_message=html_message,
+                        fail_silently=False
+                    )
+                else:
+                    raise
             logger.info(f"Successfully sent email '{subject}' to {recipient_list}")
             return True
         except Exception as e:
@@ -225,4 +240,87 @@ class EmailService:
             template_name="emails/onboarding_email.html",
             context=context,
             recipient_list=[user.email]
+        )
+
+    @classmethod
+    def send_employer_conversion_approval_email(cls, invitation, candidate=None, request=None):
+        """
+        Dispatches an invitation email asking the prospective employer to review and approve
+        their conversion into an official Kodafriq Employer account.
+        """
+        if not invitation or not invitation.target_email:
+            return False
+
+        approval_path = reverse('growth_os:conversion_approval', kwargs={'token': invitation.id})
+        if request:
+            approval_url = request.build_absolute_uri(approval_path)
+        else:
+            approval_url = f"{cls.get_platform_url()}{approval_path}"
+
+        user_data = invitation.user_data or {}
+        first_name = (user_data.get('first_name') or '').strip()
+        last_name = (user_data.get('last_name') or '').strip()
+        contact_name = f"{first_name} {last_name}".strip() or f"{invitation.company_name} Hiring Team"
+        contract_data = invitation.contract_data if isinstance(invitation.contract_data, dict) else None
+
+        context = {
+            'invitation': invitation,
+            'company_name': invitation.company_name,
+            'contact_name': contact_name,
+            'target_email': invitation.target_email,
+            'approval_url': approval_url,
+            'contract_data': contract_data,
+            'candidate_name': (candidate.full_name if candidate else ''),
+            'expires_at': invitation.expires_at,
+        }
+
+        return cls.dispatch_email(
+            subject=f"Approve Employer Onboarding for {invitation.company_name}",
+            template_name="emails/employer_conversion_approval_request.html",
+            context=context,
+            recipient_list=[invitation.target_email],
+        )
+
+    @classmethod
+    def send_employer_conversion_welcome_email(
+        cls,
+        user,
+        employer_profile,
+        contract=None,
+        is_new_user=False,
+        needs_password_setup=False,
+        request=None,
+    ):
+        """
+        Confirms automatic conversion once the employer approves onboarding, providing
+        portal access and (for new accounts without a chosen password) a 1-click set-password link.
+        """
+        if not user or not user.email:
+            return False
+
+        base_url = request.build_absolute_uri('/')[:-1] if request else cls.get_platform_url()
+        portal_url = f"{base_url}/dashboard/employer/"
+        setup_password_url = ''
+        if needs_password_setup:
+            uid = urlsafe_base64_encode(force_bytes(user.pk))
+            token = default_token_generator.make_token(user)
+            reset_path = reverse('accounts:password_reset_confirm', kwargs={'uidb64': uid, 'token': token})
+            setup_password_url = f"{base_url}{reset_path}"
+
+        context = {
+            'user': user,
+            'employer_profile': employer_profile,
+            'company_name': employer_profile.company_name,
+            'full_name': user.get_full_name() or employer_profile.company_name,
+            'portal_url': portal_url,
+            'setup_password_url': setup_password_url,
+            'is_new_user': is_new_user,
+            'contract': contract,
+        }
+
+        return cls.dispatch_email(
+            subject=f"Employer Account Activated — {employer_profile.company_name}",
+            template_name="emails/employer_converted_welcome.html",
+            context=context,
+            recipient_list=[user.email],
         )

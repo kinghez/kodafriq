@@ -12,6 +12,7 @@ from django.shortcuts import render, get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
 from django.views import View
 from django.views.generic import TemplateView, ListView, DetailView, CreateView, UpdateView
+from django.contrib.auth import login
 from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from django.contrib import messages
 from django.db.models import Q, Sum, Avg, Count
@@ -24,7 +25,7 @@ logger = logging.getLogger(__name__)
 from .models import (
     EmployerLead, LeadContact, HiringSignal, TalentReverseMatch,
     OutreachMessage, CRMOpportunity, CRMActivity, GrowthAutomationLog,
-    GrowthOSAIConfig, normalize_company_domain
+    GrowthOSAIConfig, LeadConversionInvitation, normalize_company_domain
 )
 from .forms import (
     EmployerLeadForm, LeadContactForm, HiringSignalForm,
@@ -56,6 +57,8 @@ from .services.automation import (
 from .services.outreach_generator import generate_outreach_pitch
 from .services.crm_service import (
     transition_opportunity_stage, convert_lead_to_employer,
+    create_conversion_approval_invitation, approve_conversion_invitation,
+    decline_conversion_invitation,
     get_kanban_board_data, ensure_opportunities_for_all_leads
 )
 from apps.accounts.models import User, EmployerProfile, CandidateProfile
@@ -386,6 +389,12 @@ class EmployerLeadDetailView(StaffRequiredMixin, DetailView):
         preview_id = self.request.GET.get('preview_outreach', '').strip()
         if preview_id:
             ctx['preview_outreach'] = lead.outreaches.filter(id=preview_id).first()
+
+        pending_invite = lead.conversion_invitations.filter(
+            status=LeadConversionInvitation.Status.PENDING
+        ).first()
+        if pending_invite and not pending_invite.is_expired:
+            ctx['pending_conversion_invitation'] = pending_invite
 
         return ctx
 
@@ -3649,12 +3658,18 @@ class LeadConvertView(StaffRequiredMixin, View):
 
         candidate_choices, matches = self._build_candidate_choices(lead)
         form = LeadConversionForm(initial=initial, candidate_choices=candidate_choices)
+        pending_invitation = lead.conversion_invitations.filter(
+            status=LeadConversionInvitation.Status.PENDING
+        ).first()
+        if pending_invitation and pending_invitation.is_expired:
+            pending_invitation = None
 
         return render(request, 'growth_os/lead_convert.html', {
             'lead': lead,
             'form': form,
             'matches': matches,
             'primary_contact': primary_contact,
+            'pending_invitation': pending_invitation,
         })
 
     def post(self, request, pk):
@@ -3667,6 +3682,11 @@ class LeadConvertView(StaffRequiredMixin, View):
         primary_contact = lead.contacts.filter(is_primary=True).first() or lead.contacts.first()
         candidate_choices, matches = self._build_candidate_choices(lead)
         form = LeadConversionForm(request.POST, candidate_choices=candidate_choices)
+        pending_invitation = lead.conversion_invitations.filter(
+            status=LeadConversionInvitation.Status.PENDING
+        ).first()
+        if pending_invitation and pending_invitation.is_expired:
+            pending_invitation = None
 
         if form.is_valid():
             cd = form.cleaned_data
@@ -3698,11 +3718,12 @@ class LeadConvertView(StaffRequiredMixin, View):
                 }
 
             try:
-                result = convert_lead_to_employer(
+                invite_res = create_conversion_approval_invitation(
                     lead=lead,
                     user_data=user_data,
                     contract_data=contract_data,
-                    performed_by=request.user
+                    performed_by=request.user,
+                    request=request,
                 )
             except (ValueError, ValidationError) as conv_err:
                 form.add_error('email', str(conv_err))
@@ -3712,25 +3733,139 @@ class LeadConvertView(StaffRequiredMixin, View):
                     'form': form,
                     'matches': matches,
                     'primary_contact': primary_contact,
+                    'pending_invitation': pending_invitation,
                 })
 
-            contract_msg = f" Contract '{result['contract'].contract_ref}' drafted successfully." if result.get('contract') else ""
-            messages.success(
-                request,
-                f"🎉 Success! '{lead.company_name}' is officially converted to a Kodafriq Employer Profile! "
-                f"Employer Account created for {result['user'].email}. Pipeline stage advanced to 10. Placement Won.{contract_msg}"
-            )
+            target_email = invite_res['target_email']
+            if invite_res.get('email_sent'):
+                messages.success(
+                    request,
+                    f"Approval invitation sent to {target_email}! Once '{lead.company_name}' approves via the email link, "
+                    f"their account will automatically convert into an official Kodafriq Employer."
+                )
+            else:
+                messages.warning(
+                    request,
+                    f"Conversion invitation saved for {target_email}, but the approval email could not be delivered right now. "
+                    f"Please check SMTP settings or try resending."
+                )
             return redirect('growth_os:lead_detail', pk=lead.id)
 
         err_bits = [f"{form.fields[k].label if k in form.fields else k}: {', '.join(v)}" for k, v in form.errors.items()]
         err_summary = " | ".join(err_bits[:3]) if err_bits else "Please correct highlighted errors."
-        messages.error(request, f"Failed to convert lead. {err_summary}")
+        messages.error(request, f"Failed to send conversion approval email. {err_summary}")
         return render(request, 'growth_os/lead_convert.html', {
             'lead': lead,
             'form': form,
             'matches': matches,
             'primary_contact': primary_contact,
+            'pending_invitation': pending_invitation,
         })
+
+
+class ConversionApprovalView(View):
+    """
+    Public employer-facing approval screen reached via unique invitation link.
+    Approving triggers automatic conversion into an official Kodafriq EmployerProfile & Contract.
+    """
+    template_name = 'growth_os/conversion_approval_confirm.html'
+
+    def _build_context(self, invitation, state='pending', error_message='', contract_ref=''):
+        contract_data = invitation.contract_data if isinstance(invitation.contract_data, dict) else None
+        candidate_name = ''
+        if contract_data and contract_data.get('candidate_id'):
+            cand = CandidateProfile.objects.filter(id=contract_data['candidate_id']).select_related('user').first()
+            if cand:
+                candidate_name = cand.full_name
+        needs_new_account = not User.objects.filter(email__iexact=invitation.target_email).exists()
+        return {
+            'invitation': invitation,
+            'lead': invitation.lead,
+            'company_name': invitation.company_name,
+            'user_data': invitation.user_data or {},
+            'contract_data': contract_data,
+            'candidate_name': candidate_name,
+            'needs_new_account': needs_new_account,
+            'state': state,
+            'error_message': error_message,
+            'contract_ref': contract_ref,
+        }
+
+    def get(self, request, token):
+        invitation = get_object_or_404(LeadConversionInvitation.objects.select_related('lead'), pk=token)
+        state = 'pending'
+        if invitation.status == LeadConversionInvitation.Status.APPROVED:
+            state = 'approved'
+        elif invitation.status == LeadConversionInvitation.Status.DECLINED:
+            state = 'declined'
+        elif invitation.status == LeadConversionInvitation.Status.EXPIRED or invitation.is_expired:
+            state = 'expired'
+        return render(request, self.template_name, self._build_context(invitation, state=state))
+
+    def post(self, request, token):
+        invitation = get_object_or_404(LeadConversionInvitation.objects.select_related('lead'), pk=token)
+        decision = (request.POST.get('decision') or '').strip().lower()
+
+        if decision == 'decline':
+            decline_conversion_invitation(invitation.id)
+            invitation.refresh_from_db()
+            return render(request, self.template_name, self._build_context(invitation, state='declined'))
+
+        if invitation.status == LeadConversionInvitation.Status.DECLINED:
+            return render(request, self.template_name, self._build_context(invitation, state='declined'))
+        if invitation.status == LeadConversionInvitation.Status.EXPIRED or invitation.is_expired:
+            return render(request, self.template_name, self._build_context(invitation, state='expired'))
+
+        password = (request.POST.get('password') or '').strip()
+        password_confirm = (request.POST.get('password_confirm') or '').strip()
+        if password or password_confirm:
+            if len(password) < 8:
+                return render(
+                    request,
+                    self.template_name,
+                    self._build_context(invitation, state='pending', error_message='Password must be at least 8 characters long.'),
+                )
+            if password != password_confirm:
+                return render(
+                    request,
+                    self.template_name,
+                    self._build_context(invitation, state='pending', error_message='Passwords do not match.'),
+                )
+
+        try:
+            result = approve_conversion_invitation(
+                invitation.id,
+                password=password or None,
+                request=request,
+            )
+        except ValueError as exc:
+            invitation.refresh_from_db()
+            err_state = 'expired' if invitation.status == LeadConversionInvitation.Status.EXPIRED else 'pending'
+            return render(
+                request,
+                self.template_name,
+                self._build_context(invitation, state=err_state, error_message=str(exc)),
+            )
+
+        invitation.refresh_from_db()
+        if result.get('is_new_user') and password:
+            login(request, result['user'], backend='django.contrib.auth.backends.ModelBackend')
+            messages.success(
+                request,
+                f"Welcome to Kodafriq! {invitation.company_name} is now approved as an official Employer."
+            )
+            return redirect('dashboard:employer')
+
+        contract_obj = result.get('contract')
+        return render(
+            request,
+            self.template_name,
+            self._build_context(
+                invitation,
+                state='approved',
+                contract_ref=contract_obj.contract_ref if contract_obj else '',
+            ),
+        )
 
 
 class QuickActivityLogView(StaffRequiredMixin, View):

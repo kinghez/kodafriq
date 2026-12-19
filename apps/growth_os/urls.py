@@ -45,6 +45,7 @@ urlpatterns = [
     path('pipeline/update-stage/', views.PipelineUpdateStageAjaxView.as_view(), name='pipeline_update_stage'),
     path('pipeline/assign-stage/', views.PipelineAddOrMoveEmployerView.as_view(), name='pipeline_assign_stage'),
     path('leads/<uuid:pk>/convert/', views.LeadConvertView.as_view(), name='lead_convert'),
+    path('convert-approve/<uuid:token>/', views.ConversionApprovalView.as_view(), name='conversion_approval'),
     path('leads/<uuid:lead_id>/activities/quick-log/', views.QuickActivityLogView.as_view(), name='activity_quick_log'),
 
     # Phase 5: Autonomous Continuous Acquisition & Ecosystem Automation

@@ -1,0 +1,80 @@
+{% extends "emails/base_email.html" %}
+
+{% block content %}
+<h1>Your Kodafriq Employer Account is Active</h1>
+
+<p>Hello {{ full_name }},</p>
+
+<p>
+    Thank you for approving employer onboarding for <strong>{{ company_name }}</strong>.
+    Your organization has been automatically converted into an approved Kodafriq Employer account.
+</p>
+
+<div class="info-card">
+    <table>
+        <tr>
+            <td class="info-label">Organization:</td>
+            <td class="info-value">{{ company_name }}</td>
+        </tr>
+        <tr>
+            <td class="info-label">Account Email:</td>
+            <td class="info-value">{{ user.email }}</td>
+        </tr>
+        <tr>
+            <td class="info-label">Username:</td>
+            <td class="info-value">{{ user.username }}</td>
+        </tr>
+        <tr>
+            <td class="info-label">Account Status:</td>
+            <td class="info-value">Approved &amp; Active</td>
+        </tr>
+    </table>
+</div>
+
+{% if contract %}
+<div class="info-card" style="border-left-color: #10b981;">
+    <table>
+        <tr>
+            <td class="info-label">Contract Ref:</td>
+            <td class="info-value">{{ contract.contract_ref }}</td>
+        </tr>
+        <tr>
+            <td class="info-label">Engagement:</td>
+            <td class="info-value">{{ contract.title }}</td>
+        </tr>
+        <tr>
+            <td class="info-label">Candidate:</td>
+            <td class="info-value">{{ contract.candidate.full_name }}</td>
+        </tr>
+        <tr>
+            <td class="info-label">Contract Status:</td>
+            <td class="info-value">{{ contract.get_status_display }}</td>
+        </tr>
+    </table>
+</div>
+{% endif %}
+
+<table width="100%" cellpadding="0" cellspacing="0" style="margin: 24px 0;">
+    <tr>
+        <td align="center">
+            {% if setup_password_url %}
+            <a href="{{ setup_password_url }}" class="btn-primary" target="_blank">
+                Set Password &amp; Access Portal
+            </a>
+            {% else %}
+            <a href="{{ portal_url }}" class="btn-primary" target="_blank">
+                Open Employer Dashboard
+            </a>
+            {% endif %}
+        </td>
+    </tr>
+</table>
+
+<div class="security-note">
+    {% if setup_password_url %}
+    Use the button above to choose your portal password and sign in anytime at <a href="{{ portal_url }}" style="color: #0066FF;">{{ portal_url }}</a>.
+    {% else %}
+    You can access your employer workspace anytime at <a href="{{ portal_url }}" style="color: #0066FF;">{{ portal_url }}</a>.
+    {% endif %}
+</div>
+{% endblock %}

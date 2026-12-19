@@ -1103,8 +1103,15 @@ class Phase4KanbanAndConversionTests(TestCase):
         self.assertTrue(contract.contract_ref.startswith('KD-'))
 
     def test_lead_convert_controller_view(self):
-        """Staff accesses the 1-click conversion page and submits conversion successfully."""
+        """
+        Staff submitting the 1-click conversion form emails an approval invite to the employer;
+        once the employer approves via the emailed link, they are converted automatically.
+        """
+        from django.core import mail
         from apps.accounts.models import EmployerProfile
+        from apps.growth_os.models import LeadConversionInvitation
+
+        mail.outbox.clear()
 
         # GET conversion view
         get_res = self.client.get(reverse('growth_os:lead_convert', args=[self.health_lead.id]))
@@ -1112,7 +1119,7 @@ class Phase4KanbanAndConversionTests(TestCase):
         self.assertContains(get_res, 'Convert Lead to Kodafriq Employer')
         self.assertContains(get_res, 'Apex Health Partners')
 
-        # POST conversion
+        # POST conversion -> creates invitation & sends approval email (lead NOT converted yet)
         post_data = {
             'email': 'onboarding@apexhealth.com',
             'company_name': 'Apex Health Partners',
@@ -1134,9 +1141,33 @@ class Phase4KanbanAndConversionTests(TestCase):
         self.assertEqual(post_res.status_code, 302)
 
         self.health_lead.refresh_from_db()
+        self.assertIsNone(self.health_lead.converted_employer_profile)
+        self.assertNotEqual(self.health_lead.status, EmployerLead.Status.CONVERTED)
+
+        invite = LeadConversionInvitation.objects.get(lead=self.health_lead, status=LeadConversionInvitation.Status.PENDING)
+        self.assertEqual(invite.target_email, 'onboarding@apexhealth.com')
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ['onboarding@apexhealth.com'])
+        approval_url = reverse('growth_os:conversion_approval', kwargs={'token': invite.id})
+        self.assertIn(approval_url, mail.outbox[0].body)
+
+        # Employer opens approval page anonymously and clicks Approve
+        employer_client = Client()
+        review_res = employer_client.get(approval_url)
+        self.assertEqual(review_res.status_code, 200)
+        self.assertContains(review_res, 'Apex Health Partners')
+
+        approve_res = employer_client.post(approval_url, data={'decision': 'approve'})
+        self.assertEqual(approve_res.status_code, 200)
+        self.assertContains(approve_res, 'Approved &amp; Converted!')
+
+        self.health_lead.refresh_from_db()
+        invite.refresh_from_db()
+        self.assertEqual(invite.status, LeadConversionInvitation.Status.APPROVED)
         self.assertEqual(self.health_lead.status, EmployerLead.Status.CONVERTED)
         self.assertIsNotNone(self.health_lead.converted_employer_profile)
         self.assertEqual(self.health_lead.converted_employer_profile.company_name, 'Apex Health Partners')
+        self.assertEqual(len(mail.outbox), 2)  # Confirmation + set-password link emailed upon approval
 
     def test_quick_activity_log_with_followup(self):
         """Staff can log an activity and schedule next follow-up date simultaneously."""
@@ -2956,14 +2987,40 @@ class GrowthOSLeadConversionHardeningTests(TestCase):
             'scope_of_work': initial['scope_of_work'],
         }
 
+        from django.core import mail
+        from apps.growth_os.models import LeadConversionInvitation
+
+        mail.outbox.clear()
+
         with patch('apps.growth_os.signals.sync_candidate_availability_to_growth') as mock_sync:
             post_res = self.client.post(reverse('growth_os:lead_convert', args=[lead.id]), data=post_data)
             self.assertEqual(post_res.status_code, 302)
             mock_sync.assert_not_called()
 
         lead.refresh_from_db()
+        self.assertIsNone(lead.converted_employer_profile)
+        invite = LeadConversionInvitation.objects.get(lead=lead, status=LeadConversionInvitation.Status.PENDING)
+        self.assertEqual(len(mail.outbox), 1)
+        approval_url = reverse('growth_os:conversion_approval', kwargs={'token': invite.id})
+        self.assertIn(approval_url, mail.outbox[0].body)
+
+        # Employer approves via link with chosen password -> auto-converts, auto-logs into Employer Dashboard, skips heavy rescan
+        employer_client = Client()
+        with patch('apps.growth_os.signals.sync_candidate_availability_to_growth') as mock_sync:
+            approve_res = employer_client.post(approval_url, data={
+                'decision': 'approve',
+                'password': 'StrongPassword123!',
+                'password_confirm': 'StrongPassword123!',
+            })
+            self.assertEqual(approve_res.status_code, 302)
+            self.assertEqual(approve_res.url, reverse('dashboard:employer'))
+            mock_sync.assert_not_called()
+
+        lead.refresh_from_db()
+        invite.refresh_from_db()
         profile = lead.converted_employer_profile
         self.assertIsNotNone(profile)
+        self.assertEqual(invite.status, LeadConversionInvitation.Status.APPROVED)
         self.assertEqual(lead.status, EmployerLead.Status.CONVERTED)
         self.assertLessEqual(len(profile.contact_phone), 30)
         self.assertEqual(profile.contact_phone, '+1 (800) 555-0199')
@@ -3019,16 +3076,20 @@ class GrowthOSLeadConversionHardeningTests(TestCase):
         self.assertLessEqual(len(res['contract'].title), 255)
 
     def test_conversion_handles_duplicate_employer_email_without_500_error(self):
+        from apps.growth_os.models import LeadConversionInvitation
+
         lead_a = EmployerLead.objects.create(company_name='Alpha AI', domain='alpha-ai.example')
         lead_b = EmployerLead.objects.create(company_name='Beta AI', domain='beta-ai.example')
 
-        # Convert Lead A with shared@employer.example
+        # Invite & approve Lead A with shared@employer.example
         res_a = self.client.post(reverse('growth_os:lead_convert', args=[lead_a.id]), data={
             'email': 'shared@employer.example',
             'company_name': 'Alpha AI',
             'create_contract': '',
         })
         self.assertEqual(res_a.status_code, 302)
+        invite_a = LeadConversionInvitation.objects.get(lead=lead_a, status=LeadConversionInvitation.Status.PENDING)
+        Client().post(reverse('growth_os:conversion_approval', kwargs={'token': invite_a.id}), data={'decision': 'approve'})
 
         # Attempting to convert Lead B with the exact same already-linked account returns validation error (not 500)
         res_b = self.client.post(reverse('growth_os:lead_convert', args=[lead_b.id]), data={
@@ -3040,3 +3101,207 @@ class GrowthOSLeadConversionHardeningTests(TestCase):
         self.assertContains(res_b, 'already linked to converted lead')
         lead_b.refresh_from_db()
         self.assertIsNone(lead_b.converted_employer_profile)
+
+    def test_employer_declining_conversion_invite_does_not_create_account(self):
+        from apps.growth_os.models import LeadConversionInvitation
+
+        lead = EmployerLead.objects.create(company_name='Decline Test Co', domain='declinetest.example')
+        res = self.client.post(reverse('growth_os:lead_convert', args=[lead.id]), data={
+            'email': 'ceo@declinetest.example',
+            'company_name': 'Decline Test Co',
+            'create_contract': '',
+        })
+        self.assertEqual(res.status_code, 302)
+        invite = LeadConversionInvitation.objects.get(lead=lead, status=LeadConversionInvitation.Status.PENDING)
+
+        decline_res = Client().post(
+            reverse('growth_os:conversion_approval', kwargs={'token': invite.id}),
+            data={'decision': 'decline'},
+        )
+        self.assertEqual(decline_res.status_code, 200)
+        self.assertContains(decline_res, 'Invitation Declined')
+        invite.refresh_from_db()
+        lead.refresh_from_db()
+        self.assertEqual(invite.status, LeadConversionInvitation.Status.DECLINED)
+        self.assertIsNone(lead.converted_employer_profile)
+        self.assertFalse(User.objects.filter(email__iexact='ceo@declinetest.example').exists())
+
+
+class GrowthOSDomainOutreachPositioningTests(TestCase):
+    """
+    Ensures outreach copy (AI prompt + deterministic fallback) and reverse matching
+    align strictly to each employer's domain rather than defaulting IT/AI/General leads
+    to medical coding / clinical RCM messaging.
+    """
+
+    def setUp(self):
+        from apps.skills.models import Skill, SkillCategory, CandidateSkill
+
+        it_cat, _ = SkillCategory.objects.get_or_create(name='Software & Data AI')
+        med_cat, _ = SkillCategory.objects.get_or_create(name='Medical Coding')
+
+        py_skill, _ = Skill.objects.get_or_create(name='Python', defaults={'category': it_cat})
+        ai_skill, _ = Skill.objects.get_or_create(name='Generative AI', defaults={'category': it_cat})
+        arch_skill, _ = Skill.objects.get_or_create(name='Solution Architecture', defaults={'category': it_cat})
+        med_skill, _ = Skill.objects.get_or_create(name='Medical Billing', defaults={'category': med_cat})
+
+        # Vetted AI/Solution Architect candidate
+        u_tech = User.objects.create_user(
+            username='abdul_ai_arch',
+            email='abdul@kodafriq.com',
+            first_name='Abdul',
+            last_name='Adamu',
+            password='Password123!',
+            role=User.Role.CANDIDATE,
+        )
+        self.tech_cand, _ = CandidateProfile.objects.get_or_create(user=u_tech)
+        self.tech_cand.headline = 'Solution Architect & Data Engineer | Python, Generative AI, AWS'
+        self.tech_cand.is_verified = True
+        self.tech_cand.is_employer_ready = True
+        self.tech_cand.years_of_experience = 6
+        self.tech_cand.kodafriq_verified_score = Decimal('94.00')
+        self.tech_cand.save()
+        CandidateSkill.objects.create(candidate=self.tech_cand, skill=py_skill)
+        CandidateSkill.objects.create(candidate=self.tech_cand, skill=ai_skill)
+        CandidateSkill.objects.create(candidate=self.tech_cand, skill=arch_skill)
+
+        # Medical Billing candidate who must NEVER match an IT / Solution Architect role
+        u_med = User.objects.create_user(
+            username='nnenna_biller',
+            email='nnenna@kodafriq.com',
+            first_name='Nnenna',
+            last_name='Uche',
+            password='Password123!',
+            role=User.Role.CANDIDATE,
+        )
+        self.med_cand, _ = CandidateProfile.objects.get_or_create(user=u_med)
+        self.med_cand.headline = 'Dental and medical insurance verification and medical billing'
+        self.med_cand.is_verified = True
+        self.med_cand.is_employer_ready = True
+        self.med_cand.years_of_experience = 3
+        self.med_cand.kodafriq_verified_score = Decimal('95.00')
+        self.med_cand.save()
+        CandidateSkill.objects.create(candidate=self.med_cand, skill=med_skill)
+
+    def test_it_lead_even_with_stale_default_vertical_gets_it_pitch_and_filters_medical_billers(self):
+        from apps.growth_os.services.outreach_generator import generate_outreach_pitch, resolve_lead_sector
+
+        # Simulate Calibrate People imported with default RCM_SERVICES/OTHER vertical + default MEDICAL_BILLER on Solution Architect
+        lead = EmployerLead.objects.create(
+            company_name='Calibrate People',
+            domain='calibratepeople.com',
+            industry_vertical=EmployerLead.IndustryVertical.RCM_SERVICES,
+        )
+        LeadContact.objects.create(
+            lead=lead,
+            full_name='Hiring Team',
+            email='info@calibratepeople.com',
+            is_primary=True,
+        )
+        vac_ai = HiringSignal.objects.create(
+            lead=lead,
+            job_title='Data Engineer / Data Scientist (Generative AI & ML)',
+            role_category=HiringSignal.RoleCategory.DATA_AI,
+            extracted_skills=['Python', 'Generative AI'],
+        )
+        vac_arch = HiringSignal.objects.create(
+            lead=lead,
+            job_title='Solution Architect',
+            role_category=HiringSignal.RoleCategory.MEDICAL_BILLER,  # stale default bug from earlier import
+        )
+        # Seed stale cross-domain match on Solution Architect to verify cleanup
+        TalentReverseMatch.objects.create(
+            lead=lead,
+            vacancy=vac_arch,
+            candidate=self.med_cand,
+            match_score=Decimal('90.00'),
+            matched_skills=['Medical Billing'],
+        )
+
+        self.assertEqual(resolve_lead_sector(lead), 'IT')
+
+        pitch = generate_outreach_pitch(lead=lead, use_ai=False)
+        body = pitch.body_text
+
+        self.assertNotIn('AAPC', body)
+        self.assertNotIn('AHIMA', body)
+        self.assertNotIn('medical coders', body)
+        self.assertNotIn('denial reduction', body)
+        self.assertNotIn('clinical work histories', body)
+        self.assertNotIn('Kodafriq Healthcare', body)
+        self.assertNotIn('Nnenna U.', body)
+
+        self.assertIn('expanded beyond healthcare to cover IT', body)
+        self.assertIn('verified technical assessment scores and project histories', body)
+        self.assertIn('Kodafriq Talent & Technology Solutions', body)
+        self.assertIn('Abdul A.', body)
+
+    def test_other_vertical_without_vacancies_uses_general_positioning_and_healthcare_keeps_rcm_pitch(self):
+        from apps.growth_os.services.outreach_generator import generate_outreach_pitch, resolve_lead_sector
+
+        other_lead = EmployerLead.objects.create(
+            company_name='Horizon Consulting',
+            domain='horizonconsult.example',
+            industry_vertical=EmployerLead.IndustryVertical.OTHER,
+        )
+        self.assertEqual(resolve_lead_sector(other_lead), 'GENERAL')
+        other_pitch = generate_outreach_pitch(lead=other_lead, use_ai=False)
+        self.assertNotIn('AAPC', other_pitch.body_text)
+        self.assertNotIn('clinical work histories', other_pitch.body_text)
+        self.assertIn('Kodafriq Global Talent Solutions', other_pitch.body_text)
+
+        hc_lead = EmployerLead.objects.create(
+            company_name='Summit Health RCM',
+            domain='summithealthrcm.example',
+            industry_vertical=EmployerLead.IndustryVertical.MEDICAL_CODING,
+        )
+        HiringSignal.objects.create(
+            lead=hc_lead,
+            job_title='Senior Inpatient Medical Coder',
+            role_category=HiringSignal.RoleCategory.MEDICAL_CODER,
+        )
+        self.assertEqual(resolve_lead_sector(hc_lead), 'HEALTHCARE')
+        hc_pitch = generate_outreach_pitch(lead=hc_lead, use_ai=False)
+        self.assertIn('AAPC/AHIMA', hc_pitch.body_text)
+        self.assertIn('Kodafriq Healthcare & Talent Solutions', hc_pitch.body_text)
+
+    def test_openrouter_reasoning_json_fallback_prevents_empty_draft_error(self):
+        from unittest.mock import patch, MagicMock
+        from apps.growth_os.models import GrowthOSAIConfig
+        from apps.growth_os.services.outreach_generator import generate_outreach_pitch
+
+        cfg = GrowthOSAIConfig.get_active()
+        cfg.openrouter_enabled = True
+        cfg.openrouter_api_key = 'sk-or-test-unit-key'
+        cfg.save()
+
+        lead = EmployerLead.objects.create(
+            company_name='Nova AI Labs',
+            domain='novaailabs.example',
+            industry_vertical=EmployerLead.IndustryVertical.IT_DATA_AI,
+        )
+        HiringSignal.objects.create(
+            lead=lead,
+            job_title='AI Engineer',
+            role_category=HiringSignal.RoleCategory.DATA_AI,
+        )
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            'model': 'openrouter/free',
+            'choices': [{
+                'message': {
+                    'content': '',
+                    'reasoning': 'Thinking... {"subject": "Vetted AI Engineers for Nova AI Labs", "body": "Hi there,\\n\\nKodafriq vets domain-ready AI engineers for Nova AI Labs.\\n\\nhttps://kodafriq.com/growth-os/shortlist/' + str(lead.id) + '/"}'
+                }
+            }]
+        }
+
+        with patch('apps.growth_os.services.outreach_generator.requests.post', return_value=mock_resp):
+            pitch = generate_outreach_pitch(lead=lead, use_ai=True)
+
+        self.assertTrue(pitch.generation_meta['used_ai'])
+        self.assertEqual(pitch.subject, 'Vetted AI Engineers for Nova AI Labs')
+        self.assertIn('AI engineers', pitch.body_text)
+

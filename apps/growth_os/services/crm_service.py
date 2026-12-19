@@ -3,6 +3,7 @@ GrowthOS CRM & Pipeline Service
 Handles stage transitions, pipeline metrics, and 1-click conversion from
 EmployerLead to Kodafriq EmployerProfile & Contract.
 """
+from datetime import timedelta
 from decimal import Decimal
 import re
 import uuid
@@ -14,7 +15,14 @@ from django.db.models import Sum, Count, Q, F
 
 from apps.accounts.models import EmployerProfile, CandidateProfile
 from apps.contracts.models import Contract
-from apps.growth_os.models import EmployerLead, CRMOpportunity, CRMActivity, TalentReverseMatch
+from apps.core.services.email_service import EmailService
+from apps.growth_os.models import (
+    EmployerLead,
+    CRMOpportunity,
+    CRMActivity,
+    TalentReverseMatch,
+    LeadConversionInvitation,
+)
 
 User = get_user_model()
 
@@ -199,20 +207,7 @@ def _clean_phone_field(value, max_len=30):
     return (first_segment or raw)[:max_len]
 
 
-@transaction.atomic
-def convert_lead_to_employer(lead, user_data=None, contract_data=None, performed_by=None):
-    """
-    1-Click Conversion Engine:
-    Converts an EmployerLead into a full Kodafriq EmployerProfile, links User account,
-    creates initial Contract (if candidate selected), advances stage to 10_PLACEMENT_WON,
-    and logs immutable CRM audit activities.
-    """
-    user_data = user_data or {}
-    contract_data = contract_data or {}
-
-    primary_contact = lead.contacts.filter(is_primary=True).first() or lead.contacts.first()
-
-    # Determine user email
+def _resolve_conversion_email(lead, user_data, primary_contact=None) -> str:
     email = (user_data.get('email') or '').strip().lower()
     if not email and primary_contact and primary_contact.email:
         email = primary_contact.email.strip().lower()
@@ -221,6 +216,67 @@ def convert_lead_to_employer(lead, user_data=None, contract_data=None, performed
     if not email:
         clean_domain = lead.domain or 'employer.local'
         email = f"contact@{clean_domain}"
+    return email
+
+
+def validate_lead_conversion_target(lead, user_data=None):
+    """
+    Checks target email and OneToOne EmployerProfile conflicts before issuing an approval
+    invitation or converting a lead.
+    """
+    user_data = user_data or {}
+    if lead.converted_employer_profile_id:
+        raise ValueError(f"'{lead.company_name}' has already been converted into an official Kodafriq Employer.")
+
+    primary_contact = lead.contacts.filter(is_primary=True).first() or lead.contacts.first()
+    email = _resolve_conversion_email(lead, user_data, primary_contact=primary_contact)
+    existing_user = User.objects.filter(email__iexact=email).first()
+    if existing_user:
+        existing_profile = EmployerProfile.objects.filter(user=existing_user).first()
+        if existing_profile:
+            existing_origin = (
+                EmployerLead.objects.filter(converted_employer_profile=existing_profile)
+                .exclude(pk=lead.pk)
+                .first()
+            )
+            if existing_origin:
+                raise ValueError(
+                    f"The employer account '{existing_user.email}' is already linked to converted lead "
+                    f"'{existing_origin.company_name}'. Please enter a distinct company email for '{lead.company_name}'."
+                )
+    return email
+
+
+def _serialize_contract_payload(contract_data):
+    """Converts form/service contract_data into JSON-safe types for pending invitations."""
+    if not contract_data or not contract_data.get('candidate_id'):
+        return None
+    rate_val = contract_data.get('rate_per_hour')
+    milestone_val = contract_data.get('total_milestone_amount')
+    return {
+        'candidate_id': str(contract_data.get('candidate_id')),
+        'title': _clean_field(contract_data.get('title') or '', 255),
+        'contract_type': str(contract_data.get('contract_type') or Contract.ContractType.HOURLY),
+        'rate_per_hour': str(rate_val if rate_val not in (None, '') else '25.00'),
+        'total_milestone_amount': str(milestone_val if milestone_val not in (None, '') else '0.00'),
+        'weekly_hour_limit': max(1, int(contract_data.get('weekly_hour_limit') or 40)),
+        'scope_of_work': str(contract_data.get('scope_of_work') or '').strip(),
+    }
+
+
+@transaction.atomic
+def convert_lead_to_employer(lead, user_data=None, contract_data=None, performed_by=None):
+    """
+    Core Conversion Engine:
+    Converts an EmployerLead into a full Kodafriq EmployerProfile, links User account,
+    creates initial Contract (if candidate selected), advances stage to 10_PLACEMENT_WON,
+    and logs immutable CRM audit activities.
+    """
+    user_data = user_data or {}
+    contract_data = contract_data or {}
+
+    primary_contact = lead.contacts.filter(is_primary=True).first() or lead.contacts.first()
+    email = validate_lead_conversion_target(lead, user_data)
 
     # Determine collision-free username compatible with Django UnicodeUsernameValidator
     local_part = email.split('@')[0] if '@' in email else email
@@ -252,7 +308,8 @@ def convert_lead_to_employer(lead, user_data=None, contract_data=None, performed
 
     # Find or create User (case-insensitive email check prevents duplicate accounts)
     user = User.objects.filter(email__iexact=email).first()
-    if not user:
+    is_new_user = user is None
+    if is_new_user:
         raw_password = user_data.get('password') or secrets.token_urlsafe(12)
         user = User.objects.create_user(
             username=username,
@@ -389,8 +446,150 @@ def convert_lead_to_employer(lead, user_data=None, contract_data=None, performed
     return {
         'success': True,
         'user': user,
+        'is_new_user': is_new_user,
         'employer_profile': employer_profile,
         'contract': contract,
         'opportunity': opportunity,
     }
+
+
+@transaction.atomic
+def create_conversion_approval_invitation(
+    lead,
+    user_data=None,
+    contract_data=None,
+    performed_by=None,
+    request=None,
+):
+    """
+    Creates a pending LeadConversionInvitation and emails the employer asking them to
+    review and approve their conversion into an official Kodafriq Employer account.
+    """
+    user_data = dict(user_data or {})
+    target_email = validate_lead_conversion_target(lead, user_data)
+    user_data['email'] = target_email
+
+    serialized_contract = _serialize_contract_payload(contract_data)
+    candidate = None
+    if serialized_contract and serialized_contract.get('candidate_id'):
+        candidate = CandidateProfile.objects.filter(id=serialized_contract['candidate_id']).first()
+
+    # Supersede older pending invitations for this lead so only the latest link remains active
+    LeadConversionInvitation.objects.filter(
+        lead=lead,
+        status=LeadConversionInvitation.Status.PENDING,
+    ).update(status=LeadConversionInvitation.Status.EXPIRED)
+
+    company_name = _clean_field(user_data.get('company_name') or lead.company_name, 200, 'Employer')
+    invitation = LeadConversionInvitation.objects.create(
+        lead=lead,
+        target_email=target_email,
+        company_name=company_name,
+        user_data=user_data,
+        contract_data=serialized_contract,
+        status=LeadConversionInvitation.Status.PENDING,
+        requested_by=performed_by,
+        expires_at=timezone.now() + timedelta(days=14),
+    )
+
+    email_sent = EmailService.send_employer_conversion_approval_email(
+        invitation=invitation,
+        candidate=candidate,
+        request=request,
+    )
+
+    CRMActivity.objects.create(
+        lead=lead,
+        activity_type=CRMActivity.ActivityType.EMAIL_SENT,
+        summary=f"Sent employer conversion approval email to {target_email}"[:255],
+        details=(
+            f"Approval invitation {invitation.id} dispatched to {target_email} "
+            f"(delivery={'sent' if email_sent else 'failed'}). Awaiting employer approval."
+        ),
+        performed_by=performed_by,
+    )
+
+    return {
+        'success': True,
+        'invitation': invitation,
+        'email_sent': email_sent,
+        'target_email': target_email,
+    }
+
+
+@transaction.atomic
+def approve_conversion_invitation(invitation_id, password=None, request=None):
+    """
+    Executes automatic conversion into an official Kodafriq Employer when the prospective
+    employer approves their conversion invitation link.
+    """
+    invitation = LeadConversionInvitation.objects.select_for_update().select_related('lead').get(pk=invitation_id)
+    lead = invitation.lead
+
+    if invitation.status == LeadConversionInvitation.Status.APPROVED and lead.converted_employer_profile_id:
+        profile = lead.converted_employer_profile
+        return {
+            'success': True,
+            'already_converted': True,
+            'invitation': invitation,
+            'user': profile.user,
+            'is_new_user': False,
+            'employer_profile': profile,
+            'contract': Contract.objects.filter(employer=profile).order_by('-created_at').first(),
+        }
+
+    if invitation.status != LeadConversionInvitation.Status.PENDING or invitation.is_expired:
+        if invitation.status == LeadConversionInvitation.Status.PENDING and invitation.is_expired:
+            invitation.status = LeadConversionInvitation.Status.EXPIRED
+            invitation.save(update_fields=['status'])
+        raise ValueError("This employer conversion invitation has expired or is no longer active.")
+
+    user_data = dict(invitation.user_data or {})
+    user_data.setdefault('email', invitation.target_email)
+    user_data.setdefault('company_name', invitation.company_name)
+    if password:
+        user_data['password'] = password
+
+    result = convert_lead_to_employer(
+        lead=lead,
+        user_data=user_data,
+        contract_data=invitation.contract_data,
+        performed_by=invitation.requested_by,
+    )
+
+    invitation.status = LeadConversionInvitation.Status.APPROVED
+    invitation.responded_at = timezone.now()
+    invitation.save(update_fields=['status', 'responded_at'])
+
+    EmailService.send_employer_conversion_welcome_email(
+        user=result['user'],
+        employer_profile=result['employer_profile'],
+        contract=result.get('contract'),
+        is_new_user=result.get('is_new_user', False),
+        needs_password_setup=(result.get('is_new_user', False) and not bool(password)),
+        request=request,
+    )
+
+    result['invitation'] = invitation
+    result['already_converted'] = False
+    return result
+
+
+@transaction.atomic
+def decline_conversion_invitation(invitation_id, reason=''):
+    """Records employer decline on a pending conversion invitation without creating an account."""
+    invitation = LeadConversionInvitation.objects.select_for_update().select_related('lead').get(pk=invitation_id)
+    if invitation.status == LeadConversionInvitation.Status.PENDING:
+        invitation.status = LeadConversionInvitation.Status.DECLINED
+        invitation.responded_at = timezone.now()
+        invitation.save(update_fields=['status', 'responded_at'])
+        CRMActivity.objects.create(
+            lead=invitation.lead,
+            activity_type=CRMActivity.ActivityType.NOTE,
+            summary=f"Employer declined platform conversion invite ({invitation.target_email})"[:255],
+            details=(reason or f"Employer clicked Decline on conversion invitation {invitation.id}."),
+            performed_by=invitation.requested_by,
+        )
+    return invitation
+
 

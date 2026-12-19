@@ -115,19 +115,19 @@ ROLE_PATTERNS = [
     # Information Technology, Software & Engineering
     (
         HiringSignal.RoleCategory.SOFTWARE_ENGINEER,
-        re.compile(r'\b(?:senior\s+|lead\s+|remote\s+|principal\s+)?(?:fullstack|frontend|backend|software|web|python|react|node|django|mobile|flutter)?\s*(?:engineer|developer|programmer)\b', re.IGNORECASE)
+        re.compile(r'\b(?:senior\s+|lead\s+|remote\s+|principal\s+|staff\s+)?(?:fullstack|full[\s\-]?stack|frontend|front[\s\-]?end|backend|back[\s\-]?end|software|web|python|react|node|django|mobile|flutter|api)\s*(?:engineer|developer|programmer|architect)\b', re.IGNORECASE)
     ),
     (
         HiringSignal.RoleCategory.DEVOPS_CLOUD,
-        re.compile(r'\b(?:senior\s+|lead\s+|remote\s+)?(?:devops|cloud|sre|site\s+reliability|infrastructure|aws|azure|platform)\s*(?:engineer|architect|specialist)\b', re.IGNORECASE)
+        re.compile(r'\b(?:senior\s+|lead\s+|remote\s+|principal\s+)?(?:devops|cloud|sre|site\s+reliability|infrastructure|aws|azure|gcp|platform|solutions?|enterprise|technical)\s*(?:engineer|architect|specialist)\b', re.IGNORECASE)
     ),
     (
         HiringSignal.RoleCategory.CYBERSECURITY,
-        re.compile(r'\b(?:senior\s+|lead\s+|remote\s+)?(?:cybersecurity|information\s+security|infosec|security|soc|penetration\s+tester|incident\s+response)\s*(?:analyst|engineer|specialist|auditor)\b', re.IGNORECASE)
+        re.compile(r'\b(?:senior\s+|lead\s+|remote\s+)?(?:cybersecurity|information\s+security|infosec|security|soc|penetration\s+tester|incident\s+response)\s*(?:analyst|engineer|specialist|auditor|architect)\b', re.IGNORECASE)
     ),
     (
         HiringSignal.RoleCategory.DATA_AI,
-        re.compile(r'\b(?:senior\s+|lead\s+|remote\s+)?(?:data|business\s+intelligence|bi|analytics|machine\s+learning|ai)\s*(?:engineer|analyst|scientist)\b', re.IGNORECASE)
+        re.compile(r'\b(?:senior\s+|lead\s+|remote\s+|principal\s+)?(?:data|business\s+intelligence|bi|analytics|machine\s+learning|generative\s+ai|genai|mlops|llm|ai|ml)\s*(?:engineer|analyst|scientist|architect)\b', re.IGNORECASE)
     ),
     (
         HiringSignal.RoleCategory.IT_SUPPORT,
@@ -166,7 +166,7 @@ SKILL_KEYWORDS = [
     'Python', 'Django', 'FastAPI', 'Flask', 'React', 'Vue', 'Angular', 'Next.js',
     'Node.js', 'TypeScript', 'JavaScript', 'Java', 'Spring Boot', 'Go', 'Golang',
     'Rust', 'C#', '.NET', 'PHP', 'Laravel', 'Flutter', 'React Native', 'REST API',
-    'GraphQL', 'Tailwind', 'HTML5', 'CSS3',
+    'GraphQL', 'Tailwind', 'HTML5', 'CSS3', 'Solution Architecture', 'System Design',
 
     # Cloud, DevOps & Systems
     'AWS', 'Azure', 'Google Cloud', 'GCP', 'Docker', 'Kubernetes', 'Terraform',
@@ -180,7 +180,8 @@ SKILL_KEYWORDS = [
 
     # Data, Analytics & AI
     'SQL', 'PostgreSQL', 'MySQL', 'MongoDB', 'Redis', 'Snowflake', 'BigQuery',
-    'Power BI', 'Tableau', 'Pandas', 'Machine Learning', 'TensorFlow', 'PyTorch',
+    'Power BI', 'Tableau', 'Pandas', 'Machine Learning', 'Generative AI', 'GenAI',
+    'LLM', 'RAG', 'LangChain', 'NLP', 'Computer Vision', 'MLOps', 'TensorFlow', 'PyTorch',
 
     # IT Support & Enterprise Operations
     'ServiceNow', 'Jira', 'Confluence', 'Zendesk', 'Office 365', 'ITIL',

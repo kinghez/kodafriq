@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Employer Conversion Approval | {{ company_name }} | Kodafriq</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(160deg, #f8fafc 0%, #eff6ff 100%);
+            color: #0f172a;
+            min-height: 100vh;
+            line-height: 1.6;
+        }
+        .top-navbar {
+            background: #ffffff;
+            border-bottom: 1px solid #e2e8f0;
+            padding: 16px 24px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .brand {
+            font-size: 1.15rem;
+            font-weight: 800;
+            color: #091e42;
+            text-decoration: none;
+            letter-spacing: -0.02em;
+        }
+        .brand span { color: #006fe6; }
+        .container {
+            max-width: 720px;
+            margin: 40px auto;
+            padding: 0 20px 60px;
+        }
+        .card {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            border-radius: 16px;
+            box-shadow: 0 12px 32px -12px rgba(9, 30, 66, 0.12);
+            overflow: hidden;
+        }
+        .hero {
+            background: linear-gradient(135deg, #091e42 0%, #0f3a75 100%);
+            color: #ffffff;
+            padding: 28px 32px;
+        }
+        .hero-badge {
+            display: inline-block;
+            background: rgba(255, 255, 255, 0.14);
+            color: #bfdbfe;
+            font-size: 0.75rem;
+            font-weight: 700;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            padding: 4px 12px;
+            border-radius: 999px;
+            margin-bottom: 12px;
+        }
+        .hero h1 {
+            font-size: 1.55rem;
+            font-weight: 800;
+            line-height: 1.25;
+            margin-bottom: 8px;
+        }
+        .hero p {
+            font-size: 0.92rem;
+            color: #dbeafe;
+        }
+        .body-pad { padding: 28px 32px; }
+        .summary-box {
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 12px;
+            padding: 18px 20px;
+            margin-bottom: 20px;
+        }
+        .summary-title {
+            font-size: 0.8rem;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #475569;
+            margin-bottom: 12px;
+        }
+        .kv-row {
+            display: flex;
+            justify-content: space-between;
+            gap: 16px;
+            padding: 7px 0;
+            border-bottom: 1px dashed #e2e8f0;
+            font-size: 0.9rem;
+        }
+        .kv-row:last-child { border-bottom: none; }
+        .kv-label { color: #64748b; font-weight: 600; }
+        .kv-val { color: #091e42; font-weight: 700; text-align: right; }
+        .form-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 14px;
+            margin-bottom: 20px;
+        }
+        @media (max-width: 640px) {
+            .form-grid { grid-template-columns: 1fr; }
+            .body-pad, .hero { padding: 22px 20px; }
+        }
+        label {
+            display: block;
+            font-size: 0.82rem;
+            font-weight: 700;
+            color: #334155;
+            margin-bottom: 6px;
+        }
+        input[type="password"] {
+            width: 100%;
+            padding: 11px 14px;
+            border: 1.5px solid #cbd5e1;
+            border-radius: 8px;
+            font-size: 0.92rem;
+            color: #091e42;
+            outline: none;
+        }
+        input[type="password"]:focus { border-color: #006fe6; }
+        .actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            align-items: center;
+            justify-content: space-between;
+            margin-top: 22px;
+        }
+        .btn-approve {
+            background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+            color: #ffffff;
+            border: none;
+            border-radius: 10px;
+            padding: 13px 26px;
+            font-size: 0.95rem;
+            font-weight: 700;
+            cursor: pointer;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex: 1 1 240px;
+        }
+        .btn-decline {
+            background: #ffffff;
+            color: #64748b;
+            border: 1.5px solid #cbd5e1;
+            border-radius: 10px;
+            padding: 12px 20px;
+            font-size: 0.9rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .btn-primary-link {
+            background: #006fe6;
+            color: #ffffff;
+            border-radius: 10px;
+            padding: 12px 24px;
+            font-size: 0.95rem;
+            font-weight: 700;
+            text-decoration: none;
+            display: inline-block;
+        }
+        .alert-error {
+            background: #fef2f2;
+            border: 1px solid #fecaca;
+            color: #b91c1c;
+            border-radius: 10px;
+            padding: 12px 16px;
+            font-size: 0.88rem;
+            font-weight: 600;
+            margin-bottom: 18px;
+        }
+        .alert-success {
+            background: #ecfdf5;
+            border: 1px solid #a7f3d0;
+            color: #065f46;
+            border-radius: 10px;
+            padding: 16px 18px;
+            font-size: 0.92rem;
+            margin-bottom: 18px;
+        }
+        .alert-muted {
+            background: #f8fafc;
+            border: 1px solid #cbd5e1;
+            color: #334155;
+            border-radius: 10px;
+            padding: 16px 18px;
+            font-size: 0.92rem;
+            margin-bottom: 18px;
+        }
+    </style>
+</head>
+<body>
+    <nav class="top-navbar">
+        <a href="/" class="brand">KODA<span>FRIQ</span></a>
+        <span style="font-size: 0.82rem; font-weight: 600; color: #64748b;">Employer Onboarding Verification</span>
+    </nav>
+
+    <main class="container">
+        <div class="card">
+            <div class="hero">
+                <span class="hero-badge">Official Employer Onboarding</span>
+                <h1>{{ company_name }}</h1>
+                <p>Review and approve your organization's conversion into a verified Kodafriq Employer account.</p>
+            </div>
+
+            <div class="body-pad">
+                {% if error_message %}
+                <div class="alert-error">{{ error_message }}</div>
+                {% endif %}
+
+                {% if state == 'approved' %}
+                <div class="alert-success">
+                    <strong>Approved &amp; Converted!</strong>
+                    {{ company_name }} is now an official approved Kodafriq Employer.
+                    {% if contract_ref %}Initial placement contract <strong>{{ contract_ref }}</strong> has also been provisioned.{% endif %}
+                </div>
+                <p style="font-size: 0.9rem; color: #475569; margin-bottom: 20px;">
+                    A confirmation email has been dispatched to <strong>{{ invitation.target_email }}</strong>.
+                </p>
+                <a href="{% url 'dashboard:employer' %}" class="btn-primary-link">Open Employer Dashboard &rarr;</a>
+
+                {% elif state == 'declined' %}
+                <div class="alert-muted">
+                    <strong>Invitation Declined.</strong> You have declined this employer onboarding request for {{ company_name }}. No employer account was activated.
+                </div>
+                <a href="/" style="color: #006fe6; font-weight: 600; text-decoration: none;">Return to Kodafriq Homepage &rarr;</a>
+
+                {% elif state == 'expired' %}
+                <div class="alert-error">
+                    <strong>Invitation Unavailable.</strong> This onboarding invitation link has expired or was superseded by a newer invitation. Please contact support@kodafriq.com for a fresh invite.
+                </div>
+
+                {% else %}
+                <div class="summary-box">
+                    <div class="summary-title">Employer Account Details</div>
+                    <div class="kv-row">
+                        <span class="kv-label">Company Name</span>
+                        <span class="kv-val">{{ company_name }}</span>
+                    </div>
+                    <div class="kv-row">
+                        <span class="kv-label">Account Email</span>
+                        <span class="kv-val">{{ invitation.target_email }}</span>
+                    </div>
+                    {% if user_data.website %}
+                    <div class="kv-row">
+                        <span class="kv-label">Website</span>
+                        <span class="kv-val">{{ user_data.website }}</span>
+                    </div>
+                    {% endif %}
+                    {% if user_data.industry %}
+                    <div class="kv-row">
+                        <span class="kv-label">Industry</span>
+                        <span class="kv-val">{{ user_data.industry }}</span>
+                    </div>
+                    {% endif %}
+                </div>
+
+                {% if contract_data %}
+                <div class="summary-box" style="border-left: 4px solid #10b981;">
+                    <div class="summary-title">Drafted Initial Placement Agreement</div>
+                    <div class="kv-row">
+                        <span class="kv-label">Role / Title</span>
+                        <span class="kv-val">{{ contract_data.title|default:"Initial Placement Contract" }}</span>
+                    </div>
+                    {% if candidate_name %}
+                    <div class="kv-row">
+                        <span class="kv-label">Proposed Candidate</span>
+                        <span class="kv-val">{{ candidate_name }}</span>
+                    </div>
+                    {% endif %}
+                    <div class="kv-row">
+                        <span class="kv-label">Contract Type</span>
+                        <span class="kv-val">{{ contract_data.contract_type|default:"HOURLY" }}</span>
+                    </div>
+                    {% if contract_data.contract_type == 'MILESTONE' and contract_data.total_milestone_amount %}
+                    <div class="kv-row">
+                        <span class="kv-label">Milestone Amount</span>
+                        <span class="kv-val">${{ contract_data.total_milestone_amount }} USD (+ 10% fee)</span>
+                    </div>
+                    {% elif contract_data.rate_per_hour %}
+                    <div class="kv-row">
+                        <span class="kv-label">Hourly Rate</span>
+                        <span class="kv-val">${{ contract_data.rate_per_hour }}/hr ({{ contract_data.weekly_hour_limit|default:"40" }} hrs/wk cap)</span>
+                    </div>
+                    {% endif %}
+                </div>
+                {% endif %}
+
+                <form method="post">
+                    {% csrf_token %}
+                    {% if needs_new_account %}
+                    <div class="summary-box" style="background: #ffffff;">
+                        <div class="summary-title">Set Portal Password (Optional)</div>
+                        <p style="font-size: 0.84rem; color: #64748b; margin-bottom: 14px;">
+                            Choose a password below to jump straight into your Employer Dashboard after approving, or leave blank to receive a 1-click setup link by email.
+                        </p>
+                        <div class="form-grid">
+                            <div>
+                                <label for="id_password">Password (min 8 chars)</label>
+                                <input type="password" id="id_password" name="password" minlength="8" autocomplete="new-password" placeholder="Optional password">
+                            </div>
+                            <div>
+                                <label for="id_password_confirm">Confirm Password</label>
+                                <input type="password" id="id_password_confirm" name="password_confirm" minlength="8" autocomplete="new-password" placeholder="Confirm password">
+                            </div>
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    <div class="actions">
+                        <button type="submit" name="decision" value="approve" class="btn-approve">
+                            Approve &amp; Activate Employer Account
+                        </button>
+                        <button type="submit" name="decision" value="decline" class="btn-decline">
+                            Decline
+                        </button>
+                    </div>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+    </main>
+</body>
+</html>

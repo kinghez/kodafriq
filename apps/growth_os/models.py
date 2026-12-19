@@ -775,4 +775,53 @@ class GrowthOSAIConfig(models.Model):
         return f"OpenRouter AI ({self.openrouter_model}) [{ready}] ({status})"
 
 
+class LeadConversionInvitation(models.Model):
+    """
+    Tracks a pending employer conversion approval invitation dispatched via the
+    1-Click Conversion flow. Once approved by the employer via their unique link,
+    convert_lead_to_employer() runs automatically.
+    """
+    class Status(models.TextChoices):
+        PENDING = 'PENDING', 'Pending Employer Approval'
+        APPROVED = 'APPROVED', 'Approved & Converted'
+        DECLINED = 'DECLINED', 'Declined by Employer'
+        EXPIRED = 'EXPIRED', 'Expired / Superseded'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    lead = models.ForeignKey(EmployerLead, on_delete=models.CASCADE, related_name='conversion_invitations')
+    target_email = models.EmailField()
+    company_name = models.CharField(max_length=200)
+    user_data = models.JSONField(default=dict, blank=True)
+    contract_data = models.JSONField(null=True, blank=True)
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+    )
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='sent_conversion_invitations',
+    )
+    expires_at = models.DateTimeField()
+    responded_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = "Employer Conversion Invitation"
+        verbose_name_plural = "Employer Conversion Invitations"
+
+    @property
+    def is_expired(self) -> bool:
+        return self.status == self.Status.PENDING and timezone.now() > self.expires_at
+
+    def __str__(self):
+        return f"{self.company_name} <{self.target_email}> [{self.get_status_display()}]"
+
+
+
 

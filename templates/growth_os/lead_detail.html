@@ -98,10 +98,18 @@
             {% if not lead.converted_employer_profile %}
             <a href="{% url 'growth_os:lead_convert' lead.id %}" class="gos-btn-primary"
                 style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); padding: 8px 15px; font-size: 0.82rem;"
-                title="1-Click Convert to Kodafriq Employer Profile & Contract">
+                title="Send Employer Conversion Approval Invite">
                 <i data-feather="check-circle" style="width: 14px; height: 14px;"></i>
                 1-Click Convert to Employer
             </a>
+            {% if pending_conversion_invitation %}
+            <span class="gos-badge-pill"
+                style="background: #fffbeb; color: #b45309; border: 1px solid #fde68a; padding: 6px 12px; font-size: 0.78rem;"
+                title="Sent to {{ pending_conversion_invitation.target_email }}">
+                <i data-feather="clock" style="width: 13px; height: 13px;"></i>
+                Awaiting Approval ({{ pending_conversion_invitation.target_email }})
+            </span>
+            {% endif %}
             {% else %}
             <span class="gos-badge-pill"
                 style="background: #ecfdf5; color: #059669; border: 1px solid #a7f3d0; padding: 6px 12px; font-size: 0.82rem;">

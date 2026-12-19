@@ -53,6 +53,8 @@ DOMAIN_KEYWORDS = {
     'software': {
         'backend', 'frontend', 'fullstack', 'full-stack', 'full stack',
         'software engineer', 'software developer', 'web developer', 'programmer',
+        'software architect', 'solution architect', 'solutions architect',
+        'enterprise architect', 'technical architect', 'system design',
         'python', 'django', 'fastapi', 'flask', 'react', 'vue', 'angular',
         'next.js', 'nextjs', 'node.js', 'nodejs', 'typescript', 'javascript',
         'java', 'spring boot', 'golang', 'rust', 'c#', '.net', 'php',
@@ -62,6 +64,7 @@ DOMAIN_KEYWORDS = {
     },
     'cloud_devops': {
         'devops', 'sre', 'site reliability', 'cloud engineer', 'cloud architect',
+        'solution architect', 'solutions architect', 'enterprise architect',
         'platform engineer', 'infrastructure', 'aws', 'azure', 'gcp',
         'google cloud', 'docker', 'kubernetes', 'k8s', 'terraform', 'ansible',
         'ci/cd', 'github actions', 'gitlab', 'linux', 'ubuntu', 'bash',
@@ -77,7 +80,9 @@ DOMAIN_KEYWORDS = {
         'data analyst', 'data engineer', 'data scientist', 'business intelligence',
         'analytics', 'sql', 'snowflake', 'bigquery', 'power bi', 'tableau',
         'pandas', 'spark', 'airflow', 'dbt', 'etl', 'machine learning',
-        'deep learning', 'tensorflow', 'pytorch', 'llm', 'ai engineer',
+        'deep learning', 'generative ai', 'genai', 'mlops', 'nlp', 'rag',
+        'langchain', 'openai', 'computer vision', 'tensorflow', 'pytorch',
+        'llm', 'ai engineer',
     },
     'it_support': {
         'it support', 'helpdesk', 'help desk', 'technical support', 'sysadmin',
@@ -287,16 +292,27 @@ def _build_target_spec(lead: EmployerLead, vacancy: HiringSignal = None) -> dict
     if vacancy:
         title = vacancy.job_title or ''
         cat_domain = ROLE_CATEGORY_TO_DOMAIN.get(vacancy.role_category, '')
+        title_domains = _infer_domains_from_text(title)
         inferred_from_text = _infer_domains_from_text(
             f"{title} {' '.join(str(s) for s in (vacancy.extracted_skills or []))} {vacancy.raw_description or ''}"
         )
-        # Explicit non-OTHER role_category is authoritative; use text inference when role_category is OTHER/generic
-        if cat_domain:
-            target_domains = {cat_domain}
+        lead_dom = VERTICAL_TO_DOMAIN.get(lead.industry_vertical, '')
+        # Trust explicit job-title domain classification over a stale/default MEDICAL_BILLER role_category
+        if title_domains:
+            if cat_domain and cat_domain in title_domains:
+                target_domains = title_domains | {cat_domain}
+            elif cat_domain and cat_domain != 'healthcare':
+                target_domains = title_domains | {cat_domain}
+            else:
+                target_domains = title_domains
+        elif cat_domain:
+            if cat_domain == 'healthcare' and lead_dom and lead_dom != 'healthcare':
+                target_domains = inferred_from_text or {lead_dom}
+            else:
+                target_domains = {cat_domain}
         elif inferred_from_text:
             target_domains = inferred_from_text
         else:
-            lead_dom = VERTICAL_TO_DOMAIN.get(lead.industry_vertical, '')
             target_domains = {lead_dom} if lead_dom else set()
 
         skill_terms = [str(s).strip().lower() for s in (vacancy.extracted_skills or []) if str(s).strip()]

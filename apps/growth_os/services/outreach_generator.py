@@ -14,16 +14,75 @@ from apps.growth_os.models import EmployerLead, LeadContact, OutreachMessage, Gr
 logger = logging.getLogger(__name__)
 
 
-def get_sector_tag(vertical: str) -> str:
-    """Categorizes IndustryVertical into broad sector tag."""
-    v = (vertical or '').upper()
-    if any(k in v for k in ['IT', 'SOFTWARE', 'CLOUD', 'DEVOPS', 'CYBER', 'DATA', 'QA', 'SUPPORT', 'HELPDESK']):
+SECTOR_LABELS = {
+    'IT': 'IT, Software Engineering, Data/AI, Cloud & Cybersecurity',
+    'HEALTHCARE': 'Healthcare Operations, Medical Coding, Billing & RCM',
+    'FINANCE': 'Finance, Accounting, Bookkeeping & Risk Operations',
+    'OPERATIONS': 'Customer Success, Technical Support & Business Operations',
+    'GENERAL': 'Multi-Domain Technology, Finance, Operations & Healthcare Talent',
+}
+
+
+def _matcher_domain_to_sector(domain: str) -> str:
+    if domain in {'software', 'cloud_devops', 'cybersecurity', 'data_ai', 'it_support', 'qa'}:
         return 'IT'
-    elif any(k in v for k in ['FINANCE', 'ACCOUNT']):
+    if domain == 'finance':
         return 'FINANCE'
-    elif 'BUSINESS_BPO' in v:
+    if domain == 'customer_support':
         return 'OPERATIONS'
-    return 'HEALTHCARE'
+    if domain == 'healthcare':
+        return 'HEALTHCARE'
+    return ''
+
+
+def get_sector_tag(vertical: str) -> str:
+    """Categorizes IndustryVertical into broad sector tag without forcing OTHER into HEALTHCARE."""
+    v = (vertical or '').upper()
+    if any(k in v for k in ['IT', 'SOFTWARE', 'CLOUD', 'DEVOPS', 'CYBER', 'DATA', 'QA', 'HELPDESK']):
+        return 'IT'
+    if any(k in v for k in ['FINANCE', 'ACCOUNT']):
+        return 'FINANCE'
+    if 'BUSINESS_BPO' in v:
+        return 'OPERATIONS'
+    if any(k in v for k in ['MEDICAL', 'RCM', 'HEALTHCARE', 'HOSPITAL']):
+        return 'HEALTHCARE'
+    return 'GENERAL'
+
+
+def resolve_lead_sector(lead: EmployerLead, vacancies: list = None) -> str:
+    """
+    Determines an employer's true domain sector from their active vacancies first
+    (preventing stale/default vertical tags like RCM_SERVICES or OTHER from causing
+    healthcare copy to pitch IT/AI/Finance companies), then falls back to vertical/notes.
+    """
+    from apps.growth_os.services.matcher import ROLE_CATEGORY_TO_DOMAIN, _infer_domains_from_text
+
+    vac_list = list(vacancies) if vacancies is not None else list(lead.vacancies.filter(is_active=True))
+    sector_votes = {}
+    for vac in vac_list:
+        title_domains = _infer_domains_from_text(
+            f"{vac.job_title or ''} {' '.join(str(s) for s in (vac.extracted_skills or []))}"
+        )
+        cat_domain = ROLE_CATEGORY_TO_DOMAIN.get(vac.role_category, '')
+        chosen_domains = title_domains if title_domains else ({cat_domain} if cat_domain else set())
+        if not chosen_domains and vac.raw_description:
+            chosen_domains = _infer_domains_from_text(vac.raw_description)
+        for dom in chosen_domains:
+            sec = _matcher_domain_to_sector(dom)
+            if sec:
+                sector_votes[sec] = sector_votes.get(sec, 0) + (2 if dom in title_domains else 1)
+
+    if sector_votes:
+        # Prefer explicit vacancy-derived sector over default/unclassified lead vertical
+        return max(sector_votes.items(), key=lambda item: item[1])[0]
+
+    vertical_sector = get_sector_tag(getattr(lead, 'industry_vertical', ''))
+    notes_domains = _infer_domains_from_text(getattr(lead, 'notes', '') or '')
+    if notes_domains:
+        note_sectors = [_matcher_domain_to_sector(d) for d in notes_domains if _matcher_domain_to_sector(d)]
+        if note_sectors and vertical_sector == 'GENERAL':
+            return note_sectors[0]
+    return vertical_sector
 
 
 def format_candidate_highlights(matches) -> str:
@@ -95,10 +154,19 @@ def _build_vendor_context_prompt(
     sequence_step: int,
     shortlist_url: str,
     custom_instructions: str = '',
+    sector: str = '',
 ) -> tuple[str, str]:
     """Builds system and user prompts containing rich company, role, and talent context."""
+    resolved_sector = sector or resolve_lead_sector(lead, vacancies=vacancies)
+    sector_label = SECTOR_LABELS.get(resolved_sector, SECTOR_LABELS['GENERAL'])
+    signoff_brand = (
+        "Kodafriq Healthcare & Talent Solutions (https://kodafriq.com)"
+        if resolved_sector == 'HEALTHCARE'
+        else "Kodafriq Talent & Technology Solutions (https://kodafriq.com)"
+    )
+
     step_guidance = {
-        1: "Step 1 (Initial Hook & Pitch): Reference the company's actual open roles/industry context, present relevant vetted talent (or rapid curated sourcing if no direct match is attached yet), include the shortlist URL, and end with a low-friction 10-minute intro call CTA.",
+        1: "Step 1 (Initial Hook & Pitch): Reference the company's actual open roles/industry context, position Kodafriq around vetting candidates specifically for their target domain, present relevant vetted talent (or rapid curated sourcing if no direct match is attached yet), include the shortlist URL, and end with a low-friction 10-minute intro call CTA.",
         2: "Step 2 (Value-Add Follow-Up): Reference the earlier outreach about their open role(s), emphasize 48-72 hour deployment, 14-day zero-risk trial, and 40-60% cost efficiency, include the shortlist URL, and suggest a brief call.",
         3: "Step 3 (Final Touch / Break-Up): Polite, respectful closing-the-loop note keeping the shortlist URL available for 30 days without being pushy.",
     }.get(sequence_step, "Write a concise, personalized outbound B2B talent pitch.")
@@ -119,26 +187,36 @@ def _build_vendor_context_prompt(
             + (f"; Excerpt: {desc_excerpt}" if desc_excerpt else "")
             + ")"
         )
-    vacancies_block = "\n".join(vacancy_lines) if vacancy_lines else "- No individual vacancy scraped yet; tailor to their industry vertical."
+    vacancies_block = "\n".join(vacancy_lines) if vacancy_lines else "- No individual vacancy scraped yet; tailor to their target domain."
 
     if matches:
         candidates_block = format_candidate_highlights(matches)
         candidate_rule = (
-            "Mention ONLY the verified matched candidates listed above using their exact First Name + Last Initial shown (never invent full last names, unverified skills, or healthcare credentials if the role is technical/customer support/finance)."
+            "Mention ONLY the verified matched candidates listed above using their exact First Name + Last Initial shown (never invent full last names, unverified skills, or healthcare credentials if the role is IT, software, Data/AI, finance, or customer operations)."
         )
     else:
         candidates_block = "No pre-matched candidate dossiers attached yet for these exact roles."
         candidate_rule = (
             "IMPORTANT: No individual candidate dossiers matched yet, so DO NOT invent candidate IDs or unrelated medical/coding credentials. "
-            "Focus strictly on the employer's actual industry and open vacancies, and explain that Kodafriq can rapidly curate & deploy vetted specialists for those exact roles with a 14-day risk-free trial."
+            "Focus strictly on the employer's actual domain and open vacancies, and explain that Kodafriq can rapidly curate & deploy vetted specialists for those exact roles with a 14-day risk-free trial."
         )
+
+    domain_instruction = (
+        "Position Kodafriq squarely as a Healthcare RCM, Medical Coding, and Clinical Operations vetting partner."
+        if resolved_sector == 'HEALTHCARE'
+        else (
+            f"Position Kodafriq strictly as a specialist vetting and talent deployment partner for {sector_label}. "
+            "Briefly reflect that while Kodafriq was built on rigorous healthcare compliance vetting, it has expanded to vet and deploy top talent across IT, Software Engineering, Data/AI, Cloud, Finance, and Operations. "
+            "STRICTLY FORBIDDEN: never say Kodafriq only does medical coding/billing, never claim AAPC/AHIMA credentials, and never say 'clinical work histories' for non-healthcare employers."
+        )
+    )
 
     system_prompt = (
         "You are a senior B2B Partnerships & Talent Solutions strategist at Kodafriq (https://kodafriq.com). "
-        "Kodafriq deploys vetted remote professionals across Healthcare RCM/Coding, Software Engineering/IT/Cloud, Finance/Accounting, and Customer Success/Operations. "
+        "Kodafriq started with rigorous high-compliance healthcare vetting and has expanded into a multi-domain talent platform vetting specialists across IT & Software Engineering (AI/ML, Data, Cloud/DevOps, Architecture, Cybersecurity, QA, IT Support), Finance & Accounting, Customer Operations, and Healthcare RCM. "
+        f"{domain_instruction} "
         "Draft highly personalized, context-aware outbound messages tailored strictly to the specific target company and their actual open roles. "
         "Never include placeholder brackets like [Name] or [Company]. "
-        "Never claim healthcare/medical coding skills when pitching a software, IT, finance, or customer support role. "
         "Always output valid JSON with exactly two string keys: \"subject\" and \"body\"."
     )
 
@@ -147,7 +225,8 @@ def _build_vendor_context_prompt(
 COMPANY CONTEXT:
 - Company Name: {lead.company_name}
 - Domain / Website: {lead.domain} ({lead.website or f'https://{lead.domain}'})
-- Industry Vertical: {lead.get_industry_vertical_display()}
+- Target Positioning Sector: {sector_label}
+- Industry Vertical Tag: {lead.get_industry_vertical_display()}
 - Location: {f'{lead.city}, {lead.country}'.strip(', ') or lead.country}
 - Company Size: {lead.get_company_size_display()}
 - Company Notes / Overview: {(lead.notes or 'N/A')[:400]}
@@ -167,7 +246,7 @@ OUTREACH SPECIFICATION:
 - Channel: {channel_guidance}
 - Sequence Step: {step_guidance}
 - Public Shortlist Dossier URL (MUST include verbatim in the body): {shortlist_url}
-- Sender Sign-off: Kodafriq Partnerships Team (https://kodafriq.com)
+- Sender Sign-off: Business Development Team, {signoff_brand}
 {f'- Admin Custom Instructions: {custom_instructions}' if custom_instructions else ''}
 
 Return ONLY a JSON object: {{"subject": "...", "body": "..."}}"""
@@ -220,7 +299,7 @@ def _generate_with_openrouter(
             {'role': 'user', 'content': user_prompt},
         ],
         'temperature': 0.6,
-        'max_tokens': 900,
+        'max_tokens': 1500,
     }
 
     try:
@@ -254,6 +333,19 @@ def _generate_with_openrouter(
                 part.get('text', '') for part in content if isinstance(part, dict)
             )
         subject, body = _parse_ai_pitch_response(content, fallback_subject)
+
+        # Some free reasoning models return the JSON object at the end of `reasoning` when `content` is empty
+        if not body:
+            reasoning_raw = message_obj.get('reasoning') or message_obj.get('reasoning_content') or ''
+            if reasoning_raw and '{' in str(reasoning_raw):
+                try:
+                    parsed_r = json.loads(_strip_json_fences(str(reasoning_raw)))
+                    if isinstance(parsed_r, dict) and str(parsed_r.get('body') or parsed_r.get('message') or '').strip():
+                        subject = (str(parsed_r.get('subject') or '').strip() or fallback_subject)[:250]
+                        body = str(parsed_r.get('body') or parsed_r.get('message') or '').strip()
+                except (ValueError, TypeError):
+                    pass
+
         if not body:
             return {
                 'ok': False,
@@ -290,9 +382,10 @@ def _build_fallback_pitch(
     channel: str,
     sequence_step: int,
     shortlist_url: str,
+    sector: str = '',
 ) -> tuple[str, str]:
-    """Deterministic, sector-accurate fallback template when OpenRouter is unavailable."""
-    sector = get_sector_tag(lead.industry_vertical)
+    """Deterministic, domain-accurate fallback template when OpenRouter is unavailable."""
+    sector = sector or resolve_lead_sector(lead)
     if matches:
         candidate_block = format_candidate_highlights(matches)
         match_intro = f"Based on your {role_title} opening, our matching engine selected {len(matches)} vetted candidate(s) who align with your requirements:"
@@ -353,21 +446,23 @@ def _build_fallback_pitch(
                 f"https://kodafriq.com"
             )
         elif sector == 'IT':
-            subject = f"Pre-vetted {role_title} candidates for {lead.company_name}"
+            subject = f"Pre-vetted {role_title} talent for {lead.company_name}"
             body = (
                 f"Hi {first_name},\n\n"
-                f"I noticed that {lead.company_name} has an active opening for a {role_title}.\n\n"
-                f"Finding qualified engineering and technical specialists with proven production experience can slow down key milestones. "
-                f"At Kodafriq, we maintain a dedicated network of vetted software engineers, DevOps/cloud architects, data specialists, and technical support leads.\n\n"
+                f"I noticed that {lead.company_name} has an active opening for a {role_title}"
+                f"{' (open for over ' + str(days_open) + ' days)' if days_open >= 30 else ''}.\n\n"
+                f"Finding engineering and technology specialists who have been verified on real-world production skills takes serious hiring bandwidth. "
+                f"At Kodafriq — built on high-compliance vetting and expanded beyond healthcare to cover IT, Software Engineering, Data/AI, Cloud, and Cybersecurity — "
+                f"we specialize in deploying rigorously assessed technical talent matched directly to your stack.\n\n"
                 f"{match_intro}\n\n"
                 f"{candidate_block}\n\n"
-                f"You can inspect verified technical assessments and availability here:\n"
+                f"You can review their verified technical assessment scores and project histories on this private shortlist page:\n"
                 f"{shortlist_url}\n\n"
-                f"Our specialists integrate cleanly into your sprint cadence and timezone, backed by our 2-week trial period.\n\n"
-                f"Would you be open to a 10-minute discovery call this week to see how we can help?\n\n"
-                f"Best regards,\n\n"
-                f"Talent Acquisition Solutions\n"
-                f"Kodafriq Global\n"
+                f"All talent integrates smoothly with your business hours and sprint cadence, backed by a 2-week risk-free trial.\n\n"
+                f"Do you have 10 minutes this Thursday or Friday for a quick introductory conversation?\n\n"
+                f"Warm regards,\n\n"
+                f"Business Development Team\n"
+                f"Kodafriq Talent & Technology Solutions\n"
                 f"https://kodafriq.com"
             )
         elif sector == 'OPERATIONS':
@@ -375,29 +470,51 @@ def _build_fallback_pitch(
             body = (
                 f"Hi {first_name},\n\n"
                 f"I saw that {lead.company_name} is hiring for a {role_title}.\n\n"
-                f"At Kodafriq, we help growing teams scale customer success, client operations, and technical support with rigorously screened remote professionals.\n\n"
+                f"At Kodafriq — expanded from healthcare compliance vetting into multi-domain IT, Customer Success, and Operations — "
+                f"we help growing teams scale client operations and technical support with rigorously screened remote professionals.\n\n"
                 f"{match_intro}\n\n"
                 f"{candidate_block}\n\n"
-                f"You can review candidate readiness profiles and request interviews directly here:\n"
+                f"You can review candidate readiness profiles and assessment scores on this private shortlist page:\n"
                 f"{shortlist_url}\n\n"
                 f"Would you have 10 minutes this week for a brief introduction?\n\n"
                 f"Best regards,\n\n"
-                f"Kodafriq Partnerships Team\n"
+                f"Business Development Team\n"
+                f"Kodafriq Global Talent Solutions\n"
                 f"https://kodafriq.com"
             )
-        else:
+        elif sector == 'FINANCE':
             subject = f"Qualified {role_title} talent for {lead.company_name}"
             body = (
                 f"Hi {first_name},\n\n"
                 f"I noticed that {lead.company_name} is currently hiring for a {role_title}.\n\n"
-                f"At Kodafriq, we support organizations by providing pre-vetted, experienced finance, accounting, and operations professionals.\n\n"
+                f"At Kodafriq — built on high-compliance vetting across Healthcare, Finance, and IT domains — "
+                f"we support organizations by deploying pre-vetted, experienced accounting, finance, and audit professionals.\n\n"
                 f"{match_intro}\n\n"
                 f"{candidate_block}\n\n"
-                f"You can review their credentials and software experience here:\n"
+                f"You can review their verified financial assessments and software experience here:\n"
                 f"{shortlist_url}\n\n"
                 f"Could we schedule a quick 10-minute introductory call this week to discuss your team's needs?\n\n"
                 f"Best regards,\n\n"
-                f"Kodafriq Partnerships Team\n"
+                f"Business Development Team\n"
+                f"Kodafriq Global Talent Solutions\n"
+                f"https://kodafriq.com"
+            )
+        else:
+            subject = f"Vetted {role_title} talent for {lead.company_name}"
+            body = (
+                f"Hi {first_name},\n\n"
+                f"I noticed that {lead.company_name} is currently hiring for a {role_title}.\n\n"
+                f"At Kodafriq — expanded beyond healthcare into IT, Data & Engineering, Finance, and Operations — "
+                f"we specialize in vetting and deploying pre-assessed remote professionals matched to your exact domain requirements.\n\n"
+                f"{match_intro}\n\n"
+                f"{candidate_block}\n\n"
+                f"You can review their verified assessment scores and domain backgrounds on this private shortlist page:\n"
+                f"{shortlist_url}\n\n"
+                f"All talent comes with full business hours overlap and a 2-week risk-free placement guarantee.\n\n"
+                f"Do you have 10 minutes this Thursday or Friday for a quick introductory conversation?\n\n"
+                f"Warm regards,\n\n"
+                f"Business Development Team\n"
+                f"Kodafriq Global Talent Solutions\n"
                 f"https://kodafriq.com"
             )
     elif sequence_step == 2:
@@ -487,6 +604,7 @@ def generate_outreach_pitch(
 
     # Retrieve the exact same shortlisted/top vetted candidates shown on the Public Shortlist URL
     matches, _is_curated = get_public_shortlist_matches(lead, limit=PUBLIC_SHORTLIST_LIMIT)
+    sector = resolve_lead_sector(lead, vacancies=vacancies)
 
     shortlist_url = f"{base_url.rstrip('/')}/growth-os/shortlist/{lead.id}/"
 
@@ -499,6 +617,7 @@ def generate_outreach_pitch(
         channel=channel,
         sequence_step=sequence_step,
         shortlist_url=shortlist_url,
+        sector=sector,
     )
 
     used_ai = False
@@ -518,6 +637,7 @@ def generate_outreach_pitch(
             sequence_step=sequence_step,
             shortlist_url=shortlist_url,
             custom_instructions=custom_instructions,
+            sector=sector,
         )
         ai_result = _generate_with_openrouter(system_prompt, user_prompt, fallback_subject)
         if ai_result['ok']:
